@@ -132,24 +132,24 @@ export function buildStage1(palette: LevelMaterialPalette): LevelInstance {
 
   // High-Vault Jump Pad Terrace (both stepping route & wall-run express connect here!)
   addStaticIsland(lvl, palette, 's1_pad_isl', 6.5, 4.5, -71, 15, 2.2, 10, 'cyan');
-  addJumpPad(lvl, palette, 's1_pad1', 6.5, 4.5, -73.2, 32.5, 3.6, -0.22, -0.97);
-  addShardArc(lvl, palette, 's1_pad_arc', 6.0, 9.5, -75, 2.0, 15.8, -84, 4.6, 5);
+  addJumpPad(lvl, palette, 's1_pad1', 6.5, 4.5, -73.2, 68.0, 4.2, -0.2, -0.98);
+  addShardArc(lvl, palette, 's1_pad_arc', 6.0, 18.0, -76, 2.0, 32.0, -86, 16.0, 6);
 
-  // Upper Citadel Terrace + Checkpoint 2
-  addStaticIsland(lvl, palette, 's1_upper1', 2, 12.5, -90, 11, 2.4, 12, 'sapphire');
-  addCheckpoint(lvl, palette, 's1_cp2', 2, 2, 12.5, -88);
-  addLaunchRamp(lvl, palette, 's1_ramp2', 2, 12.5, -94.2, 5.4, 2.2, 5.2, '-z');
+  // Upper Sky-Meadow Terrace + Checkpoint 2 (soaring 24m climb!)
+  addStaticIsland(lvl, palette, 's1_upper1', 2, 28.5, -94, 13, 2.4, 14, 'sapphire');
+  addCheckpoint(lvl, palette, 's1_cp2', 2, 2, 28.5, -91.5);
+  addLaunchRamp(lvl, palette, 's1_ramp2', 2, 28.5, -98.8, 5.4, 2.2, 5.2, '-z');
 
-  // Final high-vault speedway into Exit Courtyard
-  addStaticIsland(lvl, palette, 's1_final_hop', 0, 14.2, -108, 8.5, 1.8, 9.0, 'amber');
-  addShardArc(lvl, palette, 's1_arc4', 1.5, 15.6, -98, 0, 15.8, -106, 2.0, 4);
+  // Final super-vault speedway into Summit Meadow Courtyard
+  addStaticIsland(lvl, palette, 's1_final_hop', 0, 30.2, -112, 9.5, 1.8, 10.0, 'amber');
+  addShardArc(lvl, palette, 's1_arc4', 1.5, 31.6, -102, 0, 31.8, -110, 2.2, 4);
 
-  addJumpPad(lvl, palette, 's1_pad2', 0, 14.2, -110.5, 31.5, 3.8, 0, -1);
-  addShardArc(lvl, palette, 's1_arc5', 0, 19.0, -113, 0, 23.5, -123, 3.8, 4);
+  addJumpPad(lvl, palette, 's1_pad2', 0, 30.2, -114.8, 66.0, 4.5, 0, -1);
+  addShardArc(lvl, palette, 's1_arc5', 0, 44.0, -118, 0, 56.0, -130, 14.0, 5);
 
-  // Summit Exit Courtyard
-  addCylinderIsland(lvl, palette, 's1_goal_plaza', 0, 20.5, -131, 9.5, 2.6, 'normal', 'cyan');
-  addExitPortal(lvl, palette, 0, 20.5, -135.5, false);
+  // Summit Exit Meadow
+  addCylinderIsland(lvl, palette, 's1_goal_plaza', 0, 52.0, -139, 11.0, 2.6, 'normal', 'cyan');
+  addExitPortal(lvl, palette, 0, 52.0, -144.0, false);
 
   return lvl;
 }
@@ -157,7 +157,7 @@ export function buildStage1(palette: LevelMaterialPalette): LevelInstance {
 /**
  * Stage 2 — Kinetic Spires
  * Horizontally and vertically moving sky-platforms, vibrating Crumbling Hex Tiles,
- * alternating Wall-Run Panels, high-altitude chained jump-pad climbs, and staggered checkpoints.
+ * alternating Wall-Run Panels, sky-vaulting chained jump-pad climbs, and staggered checkpoints.
  */
 export function buildStage2(palette: LevelMaterialPalette): LevelInstance {
   const lvl = createEmptyLevel(2, 'Stage 2 — Kinetic Spires', 56, 85);
@@ -200,37 +200,37 @@ export function buildStage2(palette: LevelMaterialPalette): LevelInstance {
   addMovingPlatform(lvl, palette, 's2_lift1', 0, 7.2, -95.5, 6.5, 1.5, 6.5, 0, 4.0, 0, 1.05, -Math.PI / 2);
   addShardArc(lvl, palette, 's2_lift_sh', 0, 6.0, -92, 0, 11.8, -99, 1.5, 4);
 
-  // High-Vault Jump-Pad Spire Chain
-  addStaticIsland(lvl, palette, 's2_spire1', 0, 11.0, -108, 8.5, 2.0, 8.5, 'cyan');
-  addJumpPad(lvl, palette, 's2_pad1', 0, 11.0, -110.2, 34.0, 3.4, 0.3, -0.95);
-  addShardArc(lvl, palette, 's2_chain1', 0, 16.5, -112, 6, 23.5, -120, 4.2, 4);
+  // Super-Vault Jump-Pad Spire Chain (2x launch strength!)
+  addStaticIsland(lvl, palette, 's2_spire1', 0, 11.0, -108, 9.5, 2.0, 9.5, 'cyan');
+  addJumpPad(lvl, palette, 's2_pad1', 0, 11.0, -110.2, 70.0, 4.2, 0.25, -0.97);
+  addShardArc(lvl, palette, 's2_chain1', 0, 26.0, -114, 7, 42.0, -124, 16.0, 5);
 
-  addStaticIsland(lvl, palette, 's2_spire2', 7, 20.5, -125, 8.5, 2.0, 8.5, 'cyan');
-  addJumpPad(lvl, palette, 's2_pad2', 7, 20.5, -127.2, 34.0, 3.4, -0.35, -0.94);
-  addShardArc(lvl, palette, 's2_chain2', 6.5, 26.0, -129, 0, 33.0, -138, 4.2, 4);
+  addStaticIsland(lvl, palette, 's2_spire2', 7, 38.0, -130, 10.5, 2.0, 10.5, 'cyan');
+  addJumpPad(lvl, palette, 's2_pad2', 7, 38.0, -132.2, 70.0, 4.2, -0.25, -0.97);
+  addShardArc(lvl, palette, 's2_chain2', 6.5, 53.0, -136, 0, 69.0, -146, 16.0, 5);
 
   // Checkpoint 3 — Sky Crown Approach
-  addStaticIsland(lvl, palette, 's2_cp3_isl', 0, 29.5, -144, 10, 2.2, 10, 'sapphire');
-  addCheckpoint(lvl, palette, 's2_cp3', 3, 0, 29.5, -143);
+  addStaticIsland(lvl, palette, 's2_cp3_isl', 0, 64.0, -153, 11.5, 2.2, 11.5, 'sapphire');
+  addCheckpoint(lvl, palette, 's2_cp3', 3, 0, 64.0, -152);
 
   // Final kinetic bridge: crumbling hexes + moving shuttle
-  addCrumbleHexTile(lvl, palette, 's2_fin_hex1', 0, 29.7, -153.5, 2.5, 0.8);
-  addShard(lvl, palette, 's2_fin_sh1', 0, 31.4, -153.5);
-  addMovingPlatform(lvl, palette, 's2_fin_mv', 0, 30.2, -163.5, 6.5, 1.4, 5.8, 4.5, 0, 0, 1.25, 0.4);
-  addShard(lvl, palette, 's2_fin_sh2', 0, 32.0, -163.5);
-  addCrumbleHexTile(lvl, palette, 's2_fin_hex2', 0, 30.6, -173.5, 2.5, 0.8);
-  addShard(lvl, palette, 's2_fin_sh3', 0, 32.4, -173.5);
+  addCrumbleHexTile(lvl, palette, 's2_fin_hex1', 0, 64.2, -162.5, 2.5, 0.8);
+  addShard(lvl, palette, 's2_fin_sh1', 0, 65.9, -162.5);
+  addMovingPlatform(lvl, palette, 's2_fin_mv', 0, 64.7, -172.5, 6.5, 1.4, 5.8, 4.5, 0, 0, 1.25, 0.4);
+  addShard(lvl, palette, 's2_fin_sh2', 0, 66.5, -172.5);
+  addCrumbleHexTile(lvl, palette, 's2_fin_hex2', 0, 65.1, -182.5, 2.5, 0.8);
+  addShard(lvl, palette, 's2_fin_sh3', 0, 66.9, -182.5);
 
   // Goal Spire Sanctuary
-  addCylinderIsland(lvl, palette, 's2_goal', 0, 31.0, -187, 9.5, 2.8, 'normal', 'cyan');
-  addExitPortal(lvl, palette, 0, 31.0, -191.5, false);
+  addCylinderIsland(lvl, palette, 's2_goal', 0, 65.5, -196, 10.0, 2.8, 'normal', 'cyan');
+  addExitPortal(lvl, palette, 0, 65.5, -200.5, false);
 
   return lvl;
 }
 
 /**
  * Stage 3 — Citadel Gauntlet & Boss Arena
- * High-speed obstacle course (ramps, wall-run panels, crumbling hexes, moving spires, high jump pads)
+ * High-speed obstacle course (ramps, wall-run panels, crumbling hexes, moving spires, 2x jump pads)
  * leading into the circular Boss Arena guarded by the Aegis Sentinel.
  */
 export function buildStage3(palette: LevelMaterialPalette): LevelInstance {
@@ -264,27 +264,27 @@ export function buildStage3(palette: LevelMaterialPalette): LevelInstance {
   addMovingPlatform(lvl, palette, 's3_mv2', 0, 6.5, -80, 6.2, 1.4, 5.8, 0, 2.8, 0, 1.2, 0.8);
   addShard(lvl, palette, 's3_sh5', 0, 8.6, -80);
 
-  // Gauntlet Super Jump-Pad Vault up to Boss Threshold
+  // Gauntlet Super Jump-Pad Vault up to Boss Threshold (2x launch power!)
   addStaticIsland(lvl, palette, 's3_vault_isl', 0, 8.2, -93, 9.5, 2.2, 9.5, 'sapphire');
-  addJumpPad(lvl, palette, 's3_pad_vault', 0, 8.2, -95.2, 34.5, 3.8, 0, -1);
-  addShardArc(lvl, palette, 's3_vault_arc', 0, 14.0, -98, 0, 21.5, -108, 4.6, 5);
+  addJumpPad(lvl, palette, 's3_pad_vault', 0, 8.2, -95.2, 70.0, 4.5, 0, -1);
+  addShardArc(lvl, palette, 's3_vault_arc', 0, 24.0, -99, 0, 40.0, -112, 16.0, 6);
 
   // Arena Entry Checkpoint (Right outside Boss Arena)
-  addStaticIsland(lvl, palette, 's3_arena_gate', 0, 17.5, -114, 11, 2.4, 11, 'cyan');
-  addCheckpoint(lvl, palette, 's3_cp_boss', 2, 0, 17.5, -114);
+  addStaticIsland(lvl, palette, 's3_arena_gate', 0, 36.0, -119, 12.5, 2.4, 12.5, 'cyan');
+  addCheckpoint(lvl, palette, 's3_cp_boss', 2, 0, 36.0, -119);
 
   // Bridge into Boss Arena
-  addStaticIsland(lvl, palette, 's3_bridge', 0, 17.5, -124.5, 6.4, 1.6, 11, 'amber');
+  addStaticIsland(lvl, palette, 's3_bridge', 0, 36.0, -130, 6.6, 1.6, 11.5, 'amber');
 
   // Grand Circular Boss Arena (radius 22m)
   const arenaX = 0;
-  const arenaY = 17.5;
-  const arenaZ = -151;
+  const arenaY = 36.0;
+  const arenaZ = -157;
   const arenaRadius = 22;
   addCylinderIsland(lvl, palette, 's3_boss_arena', arenaX, arenaY, arenaZ, arenaRadius, 3.2, 'arena', 'sapphire');
   lvl.bossArenaCenter = { x: arenaX, y: arenaY, z: arenaZ, radius: arenaRadius };
 
-  // Four high-vault glowing cyan Jump Pads ringing the Boss Arena to soar above the Sentinel's top core
+  // Four 2x-strength wind-geyser Jump Pads ringing the Boss Arena for massive dive-slams onto the Sentinel's top core
   const padDist = 15.2;
   const padDirs: Array<[number, number]> = [
     [0, -1],
@@ -307,12 +307,12 @@ export function buildStage3(palette: LevelMaterialPalette): LevelInstance {
       arenaX + ox,
       arenaY,
       arenaZ + oz,
-      31.5,
-      6.6,
+      66.0,
+      5.2,
       dx,
       dz,
     );
-    addShard(lvl, palette, `s3_arena_sh_${idx}`, arenaX + ox * 0.65, arenaY + 8.5, arenaZ + oz * 0.65);
+    addShard(lvl, palette, `s3_arena_sh_${idx}`, arenaX + ox * 0.65, arenaY + 14.0, arenaZ + oz * 0.65);
   });
 
   // Locked Exit Portal on the far rim of the Boss Arena (stays red/locked until Sentinel is shattered!)

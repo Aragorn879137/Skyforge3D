@@ -55,28 +55,28 @@ export class AegisSentinel {
 
     this.group.position.set(centerX, arenaY, centerZ);
 
-    // Armored dark-slate octahedral boss chassis
+    // Ancient carved stone & bronze octahedral sky guardian
     const chassisMat = new THREE.MeshStandardMaterial({
-      color: 0x131d32,
-      roughness: 0.3,
-      metalness: 0.72,
+      color: 0x4b535e,
+      roughness: 0.45,
+      metalness: 0.45,
     });
     const chassis = new THREE.Mesh(new THREE.OctahedronGeometry(2.35, 1), chassisMat);
     chassis.castShadow = true;
     this.bodyGroup.add(chassis);
 
-    // 3 rotating concentric geometric rings (one shatters per hit!)
-    const ringColors = [0x1e78ff, 0x38b6ff, 0xffa73b];
+    // 3 rotating concentric ancient turquoise & gold rings (one shatters per hit!)
+    const ringColors = [0x14b8a6, 0x20e2c9, 0xf59e0b];
     const ringRadii = [3.4, 4.2, 5.0];
     for (let i = 0; i < 3; i++) {
       const rMat = new THREE.MeshStandardMaterial({
         color: ringColors[i],
         emissive: ringColors[i],
-        emissiveIntensity: 1.6,
-        roughness: 0.2,
-        metalness: 0.4,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+        metalness: 0.45,
       });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadii[i], 0.18, 10, 36), rMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadii[i], 0.2, 10, 36), rMat);
       ring.rotation.x = i * 0.7 + 0.4;
       ring.rotation.y = i * 0.9;
       this.bodyGroup.add(ring);

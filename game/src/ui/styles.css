@@ -1,17 +1,17 @@
 :root {
-  --bg-deep: #040916;
-  --glass-bg: rgba(9, 19, 42, 0.76);
-  --glass-bg-strong: rgba(7, 15, 34, 0.88);
-  --glass-border: rgba(92, 168, 255, 0.24);
-  --glass-border-hover: rgba(114, 206, 255, 0.55);
-  --text-primary: #eef6ff;
-  --text-secondary: #9bb8dc;
-  --text-muted: #6783ab;
-  --sapphire: #1e78ff;
-  --cyan: #38b6ff;
-  --amber: #ffa73b;
-  --danger: #ff4b5c;
-  --success: #38e29b;
+  --bg-deep: #2b7de9;
+  --glass-bg: rgba(11, 31, 36, 0.74);
+  --glass-bg-strong: rgba(8, 24, 28, 0.86);
+  --glass-border: rgba(120, 232, 180, 0.28);
+  --glass-border-hover: rgba(140, 248, 206, 0.62);
+  --text-primary: #f4fff9;
+  --text-secondary: #b7ded0;
+  --text-muted: #7ca89a;
+  --sapphire: #16a36a;
+  --cyan: #2fe6c8;
+  --amber: #ffc043;
+  --danger: #ff5c6c;
+  --success: #45e898;
   --radius-lg: 16px;
   --radius-md: 10px;
   --radius-sm: 6px;
@@ -63,17 +63,17 @@ body,
   display: none !important;
 }
 
-/* --- Frosted Blue Glass Panel --- */
+/* --- Frosted Alpine Emerald Glass Panel --- */
 .glass-panel {
   pointer-events: auto;
-  background: linear-gradient(155deg, rgba(13, 28, 60, 0.82), rgba(6, 13, 30, 0.88));
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: linear-gradient(155deg, rgba(13, 38, 42, 0.82), rgba(7, 22, 26, 0.88));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   box-shadow:
-    0 24px 64px rgba(0, 4, 16, 0.65),
-    inset 0 1px 0 rgba(164, 214, 255, 0.14);
+    0 20px 54px rgba(5, 28, 36, 0.45),
+    inset 0 1px 0 rgba(190, 255, 226, 0.16);
 }
 
 /* --- Title Screen --- */
@@ -88,7 +88,7 @@ body,
   align-items: center;
   justify-content: flex-start;
   padding: 48px 6vw;
-  background: radial-gradient(circle at 18% 50%, rgba(4, 10, 26, 0.72), rgba(4, 10, 26, 0.12) 60%);
+  background: radial-gradient(circle at 18% 50%, rgba(8, 28, 34, 0.46), rgba(8, 28, 34, 0.04) 58%);
 }
 
 .title-card {
@@ -169,15 +169,15 @@ body,
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #1b6ff5, #1496e8);
-  border-color: rgba(145, 222, 255, 0.48);
+  background: linear-gradient(135deg, #16a36a, #14b8a6);
+  border-color: rgba(155, 255, 224, 0.52);
   color: #ffffff;
-  box-shadow: 0 8px 26px rgba(24, 120, 255, 0.36);
+  box-shadow: 0 8px 26px rgba(16, 168, 128, 0.36);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, #277eff, #27adff);
-  box-shadow: 0 10px 30px rgba(40, 150, 255, 0.52);
+  background: linear-gradient(135deg, #1ebd7e, #1cd4be);
+  box-shadow: 0 10px 30px rgba(24, 198, 152, 0.52);
 }
 
 .btn-danger {

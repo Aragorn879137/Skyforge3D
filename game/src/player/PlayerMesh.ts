@@ -49,28 +49,28 @@ export class PlayerMesh {
 
   constructor() {
     const armorMat = new THREE.MeshStandardMaterial({
-      color: 0x162238,
-      roughness: 0.35,
-      metalness: 0.65,
-    });
-    const darkJointMat = new THREE.MeshStandardMaterial({
-      color: 0x0b1220,
-      roughness: 0.6,
-      metalness: 0.4,
-    });
-    this.accentMat = new THREE.MeshStandardMaterial({
-      color: 0x1e78ff,
-      emissive: 0x1e78ff,
-      emissiveIntensity: 1.4,
-      roughness: 0.25,
+      color: 0xf0f5ff,
+      roughness: 0.38,
       metalness: 0.3,
     });
+    const darkJointMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3554,
+      roughness: 0.55,
+      metalness: 0.25,
+    });
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: 0x1680d8,
+      emissive: 0x1060b8,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
     this.visorMat = new THREE.MeshStandardMaterial({
-      color: 0x8ae6ff,
-      emissive: 0x38b6ff,
-      emissiveIntensity: 2.3,
-      roughness: 0.1,
-      metalness: 0.1,
+      color: 0x20e2c9,
+      emissive: 0x10c8b4,
+      emissiveIntensity: 1.5,
+      roughness: 0.15,
+      metalness: 0.15,
     });
 
     // Legs (pivoted at hips y = 0.78)
@@ -417,19 +417,18 @@ export class PlayerMesh {
       }
     }
 
-    // Projected Landing Shadow Ring directly on surface below player
+    // Projected Landing Shadow Ring directly on surface below player (crisp on bright sunlit grass)
     if (shadowHit) {
       this.shadowGroup.visible = true;
-      this.shadowGroup.position.set(x, shadowHit.y + 0.035, z);
-      // Scales cleanly with altitude: crisp tight circle near floor, slightly wider & brighter cyan targeting reticle higher up
+      this.shadowGroup.position.set(x, shadowHit.y + 0.04, z);
       const altitude = shadowHit.distance;
-      const altT = Math.min(1, altitude / 16);
-      const ringScale = 0.92 + altT * 0.65;
+      const altT = Math.min(1, altitude / 45);
+      const ringScale = 0.92 + altT * 1.15;
       this.shadowOuterRing.scale.setScalar(ringScale);
       this.shadowOuterRing.rotation.z = elapsed * 1.6;
-      this.shadowRingMat.opacity = Math.max(0.28, 0.92 - altT * 0.45);
-      this.shadowDiscMat.opacity = Math.max(0.14, 0.62 - altT * 0.42);
-      this.shadowInnerDisc.scale.setScalar(Math.max(0.45, 1.0 - altT * 0.4));
+      this.shadowRingMat.opacity = Math.max(0.45, 0.95 - altT * 0.35);
+      this.shadowDiscMat.opacity = Math.max(0.24, 0.68 - altT * 0.36);
+      this.shadowInnerDisc.scale.setScalar(Math.max(0.42, 1.0 - altT * 0.45));
     } else {
       this.shadowGroup.visible = false;
     }

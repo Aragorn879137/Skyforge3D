@@ -220,9 +220,9 @@ export class UiManager {
     wrap.innerHTML = `
       <main class="glass-panel title-card">
         <div>
-          <div class="brand-eyebrow">Standalone 3D Sky-Platformer</div>
+          <div class="brand-eyebrow">Standalone 3D Sky-Meadow Platformer</div>
           <h1 class="brand-title">SKYFORGE<span>3D</span></h1>
-          <p class="brand-sub">Dash across floating sapphire citadels, shatter the Aegis Sentinel, and conquer the infinite sky-course.</p>
+          <p class="brand-sub">Soar across sunlit floating sky-meadows, slide & wall-run ancient ruins, shatter the Aegis Sentinel, and conquer the endless course.</p>
         </div>
         <nav class="menu-stack" aria-label="Main Menu">
           <button id="btn-play-campaign" class="btn btn-primary">

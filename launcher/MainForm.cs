@@ -24,7 +24,7 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "Skyforge3D";
-        BackColor = Color.FromArgb(4, 9, 22);
+        BackColor = Color.FromArgb(43, 125, 233);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(960, 540);
         ClientSize = new Size(1280, 720);
@@ -40,7 +40,7 @@ public sealed class MainForm : Form
         _webView = new WebView2
         {
             Dock = DockStyle.Fill,
-            DefaultBackgroundColor = Color.FromArgb(4, 9, 22),
+            DefaultBackgroundColor = Color.FromArgb(43, 125, 233),
         };
         Controls.Add(_webView);
 

@@ -1,55 +1,75 @@
 import * as THREE from 'three';
 
+interface CloudCluster {
+  group: THREE.Group;
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  driftSpeed: number;
+  bobPhase: number;
+}
+
 export class SkyEnvironment {
   public readonly group = new THREE.Group();
-  private readonly starMat: THREE.ShaderMaterial;
-  private readonly monolithGroup = new THREE.Group();
+  private readonly clouds: CloudCluster[] = [];
+  private readonly mesaGroup = new THREE.Group();
   private readonly dirLight: THREE.DirectionalLight;
   private readonly lightTarget = new THREE.Object3D();
 
   constructor(scene: THREE.Scene) {
-    // Atmospheric midnight-navy depth fog
-    scene.fog = new THREE.FogExp2(0x050b1d, 0.0042);
-    scene.background = new THREE.Color(0x030714);
+    // Crisp sunlit outdoor aerial-perspective fog
+    scene.fog = new THREE.FogExp2(0xb8e3ff, 0.0021);
+    scene.background = new THREE.Color(0x6eb8ff);
 
-    // Gradient sky dome (midnight navy zenith -> deep sapphire horizon)
-    const skyGeo = new THREE.SphereGeometry(420, 32, 24);
+    // Vibrant daytime outdoor gradient sky dome + glowing warm Sun disc
+    const skyGeo = new THREE.SphereGeometry(520, 32, 24);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
       uniforms: {
-        uTopColor: { value: new THREE.Color(0x020512) },
-        uMidColor: { value: new THREE.Color(0x081633) },
-        uHorizonColor: { value: new THREE.Color(0x0f2754) },
-        uBottomColor: { value: new THREE.Color(0x030817) },
+        uZenithColor: { value: new THREE.Color(0x1f6fd8) },
+        uMidColor: { value: new THREE.Color(0x63b3ff) },
+        uHorizonColor: { value: new THREE.Color(0xdcf3ff) },
+        uNadirColor: { value: new THREE.Color(0x9bd2f2) },
+        uSunDir: { value: new THREE.Vector3(0.42, 0.56, -0.71).normalize() },
       },
       vertexShader: `
-        varying vec3 vWorldPos;
+        varying vec3 vDir;
         void main() {
+          vDir = normalize(position);
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = normalize(position);
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: `
-        uniform vec3 uTopColor;
+        uniform vec3 uZenithColor;
         uniform vec3 uMidColor;
         uniform vec3 uHorizonColor;
-        uniform vec3 uBottomColor;
-        varying vec3 vWorldPos;
+        uniform vec3 uNadirColor;
+        uniform vec3 uSunDir;
+        varying vec3 vDir;
         void main() {
-          float h = vWorldPos.y;
+          vec3 d = normalize(vDir);
+          float h = d.y;
           vec3 col;
           if (h >= 0.0) {
             float t1 = smoothstep(0.0, 0.28, h);
-            float t2 = smoothstep(0.25, 0.85, h);
+            float t2 = smoothstep(0.24, 0.85, h);
             col = mix(uHorizonColor, uMidColor, t1);
-            col = mix(col, uTopColor, t2);
+            col = mix(col, uZenithColor, t2);
           } else {
-            float tb = smoothstep(0.0, -0.45, h);
-            col = mix(uHorizonColor, uBottomColor, tb);
+            float tb = smoothstep(0.0, -0.42, h);
+            col = mix(uHorizonColor, uNadirColor, tb);
           }
+
+          // Warm golden sun disc and soft atmospheric halo
+          float sunDot = max(dot(d, uSunDir), 0.0);
+          float halo = pow(sunDot, 10.0) * 0.35;
+          float disc = smoothstep(0.9965, 0.9992, sunDot);
+          col += vec3(1.0, 0.93, 0.72) * halo;
+          col = mix(col, vec3(1.0, 0.98, 0.88), disc);
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -57,98 +77,28 @@ export class SkyEnvironment {
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.group.add(skyDome);
 
-    // Twinkling starfield
-    const starCount = 1400;
-    const positions = new Float32Array(starCount * 3);
-    const phases = new Float32Array(starCount);
-    const sizes = new Float32Array(starCount);
-    const colors = new Float32Array(starCount * 3);
-    const palette = [
-      new THREE.Color(0xd8ecff),
-      new THREE.Color(0x8fd2ff),
-      new THREE.Color(0x38b6ff),
-      new THREE.Color(0xffdfa8),
-    ];
+    // Distant floating grassy mesas & pine-topped sky cliffs
+    this.buildDistantSkyMesas();
+    this.group.add(this.mesaGroup);
 
-    for (let i = 0; i < starCount; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = 2 * Math.PI * u;
-      const phi = Math.acos(2 * v - 1);
-      const r = 280 + Math.random() * 90;
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) * 0.85 - 15;
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-      phases[i] = Math.random() * Math.PI * 2;
-      sizes[i] = 1.6 + Math.random() * 2.8;
-      const c = palette[Math.floor(Math.random() * palette.length)];
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-    }
+    // Fluffy sunlit clouds drifting gently across the sky
+    this.buildClouds();
 
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    starGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    starGeo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-
-    this.starMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-      },
-      vertexShader: `
-        attribute float aPhase;
-        attribute float aSize;
-        attribute vec3 aColor;
-        uniform float uTime;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vColor = aColor;
-          vAlpha = 0.45 + 0.55 * sin(uTime * 1.9 + aPhase);
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (260.0 / -mvPosition.z);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          float d = length(gl_PointCoord - vec2(0.5));
-          if (d > 0.5) discard;
-          float glow = smoothstep(0.5, 0.05, d);
-          gl_FragColor = vec4(vColor, glow * vAlpha);
-        }
-      `,
-    });
-    const stars = new THREE.Points(starGeo, this.starMat);
-    this.group.add(stars);
-
-    // Distant floating monoliths / glowing sky-city spires
-    this.buildMonolithRing();
-    this.group.add(this.monolithGroup);
-
-    // Lighting rig
-    const hemi = new THREE.HemisphereLight(0x6eb6ff, 0x0b1630, 0.85);
+    // Outdoor Sunlight Rig: warm golden key light + sky/meadow hemisphere bounce
+    const hemi = new THREE.HemisphereLight(0xaee0ff, 0x3f7a38, 1.18);
     scene.add(hemi);
 
-    const rim = new THREE.DirectionalLight(0x38b6ff, 0.55);
-    rim.position.set(-45, 22, -60);
-    scene.add(rim);
+    const bounce = new THREE.DirectionalLight(0x88e6a8, 0.38);
+    bounce.position.set(-45, -18, 45);
+    scene.add(bounce);
 
-    this.dirLight = new THREE.DirectionalLight(0xd9ecff, 1.45);
-    this.dirLight.position.set(35, 65, 30);
+    this.dirLight = new THREE.DirectionalLight(0xfff4d6, 2.05);
+    this.dirLight.position.set(50, 85, -40);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
     this.dirLight.shadow.camera.near = 5;
-    this.dirLight.shadow.camera.far = 180;
-    const shadowRange = 46;
+    this.dirLight.shadow.camera.far = 260;
+    const shadowRange = 54;
     this.dirLight.shadow.camera.left = -shadowRange;
     this.dirLight.shadow.camera.right = shadowRange;
     this.dirLight.shadow.camera.top = shadowRange;
@@ -161,48 +111,122 @@ export class SkyEnvironment {
     scene.add(this.group);
   }
 
-  private buildMonolithRing(): void {
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x0c1528,
-      roughness: 0.72,
-      metalness: 0.4,
+  private buildDistantSkyMesas(): void {
+    const cliffMat = new THREE.MeshStandardMaterial({
+      color: 0x7c7265,
+      roughness: 0.88,
+      metalness: 0.05,
     });
-    const blueGlowMat = new THREE.MeshBasicMaterial({ color: 0x1e78ff });
-    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38b6ff });
-    const amberGlowMat = new THREE.MeshBasicMaterial({ color: 0xffa73b });
+    const grassCapMat = new THREE.MeshStandardMaterial({
+      color: 0x4ca946,
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+    const pineMat = new THREE.MeshStandardMaterial({
+      color: 0x2d7436,
+      roughness: 0.82,
+    });
+    const waterfallMat = new THREE.MeshBasicMaterial({
+      color: 0xc8f4ff,
+      transparent: true,
+      opacity: 0.68,
+    });
 
-    const spireCount = 34;
-    for (let i = 0; i < spireCount; i++) {
-      const angle = (i / spireCount) * Math.PI * 2 + (i % 3) * 0.04;
-      const dist = 145 + (i % 5) * 24;
-      const width = 6 + (i % 4) * 3.5;
-      const height = 55 + ((i * 29) % 85);
+    const mesaCount = 26;
+    for (let i = 0; i < mesaCount; i++) {
+      const angle = (i / mesaCount) * Math.PI * 2 + (i % 3) * 0.05;
+      const dist = 175 + (i % 4) * 36;
+      const radius = 14 + (i % 4) * 7;
+      const height = 28 + ((i * 19) % 48);
 
-      const spire = new THREE.Group();
-      const mainMesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, width), bodyMat);
-      spire.add(mainMesh);
+      const mesa = new THREE.Group();
 
-      // Emissive vertical strip facing inward
-      const stripMat = i % 5 === 0 ? amberGlowMat : i % 2 === 0 ? cyanGlowMat : blueGlowMat;
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(width * 0.14, height * 0.78, 0.5), stripMat);
-      strip.position.set(0, height * 0.04, width * 0.5 + 0.15);
-      spire.add(strip);
-
-      // Crown beacon ring
-      const crown = new THREE.Mesh(
-        new THREE.BoxGeometry(width * 1.08, 1.1, width * 1.08),
-        i % 3 === 0 ? cyanGlowMat : blueGlowMat,
+      // Tapered rocky floating cliff underside
+      const rock = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius * 0.28, height, 7),
+        cliffMat,
       );
-      crown.position.y = height * 0.42;
-      spire.add(crown);
+      mesa.add(rock);
 
-      spire.position.set(
+      // Lush grassy plateau cap
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 1.06, radius * 0.98, 2.8, 7),
+        grassCapMat,
+      );
+      cap.position.y = height * 0.5 + 1.1;
+      mesa.add(cap);
+
+      // Stylized distant pine trees on top
+      const treeCount = 2 + (i % 3);
+      for (let t = 0; t < treeCount; t++) {
+        const ta = (t / treeCount) * Math.PI * 2 + i;
+        const tr = radius * 0.45;
+        const treeH = 7 + ((i + t) % 4) * 2.5;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, treeH, 6), pineMat);
+        cone.position.set(Math.cos(ta) * tr, height * 0.5 + 2.2 + treeH * 0.5, Math.sin(ta) * tr);
+        mesa.add(cone);
+      }
+
+      // Occasional cascading sky-waterfall ribbon
+      if (i % 4 === 0) {
+        const fall = new THREE.Mesh(new THREE.BoxGeometry(2.4, height * 1.35, 0.8), waterfallMat);
+        fall.position.set(0, -height * 0.15, radius * 0.95);
+        mesa.add(fall);
+      }
+
+      mesa.position.set(
         Math.cos(angle) * dist,
-        -28 + ((i * 17) % 34),
+        -24 + ((i * 17) % 52),
         Math.sin(angle) * dist,
       );
-      spire.lookAt(0, spire.position.y, 0);
-      this.monolithGroup.add(spire);
+      mesa.lookAt(0, mesa.position.y, 0);
+      this.mesaGroup.add(mesa);
+    }
+  }
+
+  private buildClouds(): void {
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.95,
+      metalness: 0.0,
+      emissive: 0xe6f4ff,
+      emissiveIntensity: 0.18,
+    });
+    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+
+    for (let i = 0; i < 32; i++) {
+      const g = new THREE.Group();
+      const puffs = 4 + (i % 3);
+      for (let p = 0; p < puffs; p++) {
+        const mesh = new THREE.Mesh(puffGeo, cloudMat);
+        const sx = 5.5 + ((i + p * 3) % 5) * 2.2;
+        const sy = 3.2 + (p % 2) * 1.6;
+        const sz = 4.8 + ((i + p) % 4) * 1.8;
+        mesh.scale.set(sx, sy, sz);
+        mesh.position.set(
+          (p - puffs * 0.5) * 4.8,
+          (p % 2) * 1.6,
+          ((p * 7) % 3 - 1) * 2.4,
+        );
+        g.add(mesh);
+      }
+
+      const angle = (i / 32) * Math.PI * 2;
+      const dist = 95 + (i % 5) * 42;
+      const bx = Math.cos(angle) * dist;
+      const by = 22 + (i % 6) * 16;
+      const bz = Math.sin(angle) * dist;
+      g.position.set(bx, by, bz);
+      this.group.add(g);
+
+      this.clouds.push({
+        group: g,
+        baseX: bx,
+        baseY: by,
+        baseZ: bz,
+        driftSpeed: 0.6 + (i % 4) * 0.25,
+        bobPhase: i * 0.7,
+      });
     }
   }
 
@@ -218,11 +242,17 @@ export class SkyEnvironment {
   }
 
   public update(elapsed: number, focusX: number, focusY: number, focusZ: number): void {
-    this.starMat.uniforms.uTime.value = elapsed;
-    // Keep sky dome and horizon spires centered around player so endless runs stay atmospheric
+    // Keep sky dome, distant mesas, and clouds centered around player horizontally
     this.group.position.set(focusX, 0, focusZ);
-    // Keep shadow frustum locked near the player for crisp shadows anywhere in the world
+
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      c.group.position.y = c.baseY + Math.sin(elapsed * 0.35 + c.bobPhase) * 1.4;
+      c.group.position.x = c.baseX + Math.sin(elapsed * 0.04 * c.driftSpeed + c.bobPhase) * 14;
+    }
+
+    // Keep sunlight shadow frustum locked smoothly near the player
     this.lightTarget.position.set(focusX, focusY, focusZ);
-    this.dirLight.position.set(focusX + 35, focusY + 65, focusZ + 30);
+    this.dirLight.position.set(focusX + 50, focusY + 85, focusZ - 40);
   }
 }

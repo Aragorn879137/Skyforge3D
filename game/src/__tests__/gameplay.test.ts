@@ -259,7 +259,7 @@ describe('Skyforge3D Core 3D Platforming Physics', () => {
     expect(player.state.vy).toBeGreaterThan(13);
   });
 
-  it('launches players significantly higher on boosted jump pads across all campaign stages', () => {
+  it('launches players at least 2x higher on doubled jump pads across all campaign stages', () => {
     const palette = new LevelMaterialPalette();
     const allPads = [
       ...buildStage1(palette).jumpPads,
@@ -268,7 +268,7 @@ describe('Skyforge3D Core 3D Platforming Physics', () => {
     ];
     expect(allPads.length).toBeGreaterThanOrEqual(8);
     for (const pad of allPads) {
-      expect(pad.boostVy).toBeGreaterThanOrEqual(31.0);
+      expect(pad.boostVy).toBeGreaterThanOrEqual(66.0);
     }
   });
 });

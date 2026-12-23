@@ -534,8 +534,8 @@ export class PlayerController {
       this.lastWallId = null;
     }
 
-    // Projected landing shadow raycast straight down
-    this.shadowHit = raycastDown(this.state.x, this.state.y, this.state.z, 38, platforms);
+    // Projected landing shadow raycast straight down (extended for massive 2x jump-pad vaults)
+    this.shadowHit = raycastDown(this.state.x, this.state.y, this.state.z, 120, platforms);
 
     // Check fall out of world
     if (this.state.y < killY) {

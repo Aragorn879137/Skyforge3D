@@ -49,7 +49,7 @@ export function computeEndlessPhysicsEnvelope(): EndlessPhysicsEnvelope {
   // Conservative 62% safety envelope so gaps feel exhilarating yet never impossible
   const maxSafeGap = Math.floor((doubleJumpHorizontalReach * 0.62) * 10) / 10;
   const maxSafeRise = Math.floor(((h1 + h2) * 0.66) * 10) / 10;
-  const jumpPadRise = Math.floor(((33.0 * 33.0) / (2 * gUp) * 0.62) * 10) / 10;
+  const jumpPadRise = Math.floor(((68.0 * 68.0) / (2 * gUp) * 0.45) * 10) / 10;
 
   return {
     effectiveMoveSpeed: v,
@@ -280,36 +280,36 @@ export class EndlessCourseGenerator {
       addStaticIsland(this.level, this.palette, `end_${idx}_mv_land`, this.cursorX, this.cursorY, landZ, 8.5, 2.0, landD, 'sapphire');
       this.cursorZ = landZ - landD * 0.5;
     } else if (kind === 'jumppad') {
-      // Launch island with high-vault glowing cyan Jump Pad
+      // Launch island with 2x super-vault wind-geyser Jump Pad
       const gap1 = 4.5;
       const d1 = 8.0;
       const z1 = this.cursorZ - gap1 - d1 * 0.5;
       addStaticIsland(this.level, this.palette, `end_${idx}_jp_base`, this.cursorX, this.cursorY, z1, 8.5, 2.0, d1, 'cyan');
-      addJumpPad(this.level, this.palette, `end_${idx}_jp`, this.cursorX, this.cursorY, z1 - 1.5, 33.0, 3.6, 0, -1);
+      addJumpPad(this.level, this.palette, `end_${idx}_jp`, this.cursorX, this.cursorY, z1 - 1.5, 68.0, 4.4, 0, -1);
 
-      // High sky-tower landing terrace well within boosted jump-pad envelope
-      const rise = Math.min(this.envelope.jumpPadRise, 9.2);
-      const vaultGap = 8.4;
-      const d2 = 10.5;
+      // Soaring sky-meadow terrace well inside 68 m/s wind-geyser envelope (~68m apex!)
+      const rise = Math.min(this.envelope.jumpPadRise, 24.0);
+      const vaultGap = 11.0;
+      const d2 = 12.0;
       const z2 = z1 - d1 * 0.5 - vaultGap - d2 * 0.5;
       const nextY = this.cursorY + rise;
 
       maxObservedGap = Math.max(maxObservedGap, gap1);
       maxObservedRise = Math.max(maxObservedRise, 0);
 
-      addStaticIsland(this.level, this.palette, `end_${idx}_jp_top`, this.cursorX, nextY, z2, 9.8, 2.2, d2, 'sapphire');
+      addStaticIsland(this.level, this.palette, `end_${idx}_jp_top`, this.cursorX, nextY, z2, 11.2, 2.2, d2, 'sapphire');
       addShardArc(
         this.level,
         this.palette,
         `end_${idx}_jpsh`,
         this.cursorX,
-        this.cursorY + 4.5,
+        this.cursorY + 12.0,
         z1 - 2.0,
         this.cursorX,
-        nextY + 2.2,
+        nextY + 4.0,
         z2 + 1.5,
-        4.6,
-        5,
+        14.0,
+        6,
       );
 
       this.cursorY = nextY;
