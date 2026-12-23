@@ -1,0 +1,18 @@
+# Node / Vite
+game/node_modules/
+game/dist/
+
+# .NET build artifacts
+launcher/bin/
+launcher/obj/
+launcher/www/
+
+# Release staging output (uploaded as GitHub Release ZIP instead)
+release/
+*.zip
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+.vs/
+*.user

@@ -1,0 +1,756 @@
+import * as THREE from 'three';
+import { AudioEngine } from '../audio/AudioEngine';
+import { AegisSentinel } from '../boss/AegisSentinel';
+import {
+  buildStage1,
+  buildStage2,
+  buildStage3,
+  buildTitleShowcase,
+  TitleShowcase,
+} from '../levels/CampaignStages';
+import { EndlessCourseGenerator } from '../levels/EndlessGenerator';
+import {
+  LevelInstance,
+  LevelMaterialPalette,
+  setPortalLocked,
+  updateLevelDynamics,
+} from '../levels/LevelPrimitives';
+import { PlayerController } from '../player/PlayerController';
+import { PlayerMesh } from '../player/PlayerMesh';
+import { SaveManager } from '../save/SaveManager';
+import { GameSettings, HudSnapshot, RankMedal, StageId } from '../types';
+import { UiManager } from '../ui/UiManager';
+import { SkyEnvironment } from './Environment';
+import { InputManager } from './InputManager';
+import { ParticleSystem } from './Particles';
+import { GameRenderer } from './Renderer';
+import { ThirdPersonCamera } from './ThirdPersonCamera';
+
+export function computeRankMedal(
+  clearTime: number,
+  parTimeS: number,
+  parTimeA: number,
+  shardsCollected: number,
+  totalShards: number,
+  retries: number,
+): RankMedal {
+  const shardRatio = totalShards > 0 ? shardsCollected / totalShards : 1;
+  if (clearTime <= parTimeS && retries <= 1 && shardRatio >= 0.7) {
+    return 'S';
+  }
+  if (clearTime <= parTimeA && retries <= 4) {
+    return 'A';
+  }
+  return 'B';
+}
+
+export class GameEngine {
+  private readonly renderer: GameRenderer;
+  private readonly env: SkyEnvironment;
+  private readonly particles: ParticleSystem;
+  private readonly input: InputManager;
+  private readonly cameraRig: ThirdPersonCamera;
+  private readonly player: PlayerController;
+  private readonly playerMesh: PlayerMesh;
+  private readonly audio: AudioEngine;
+  private readonly save: SaveManager;
+  private readonly ui: UiManager;
+  private readonly palette: LevelMaterialPalette;
+
+  private titleShowcase: TitleShowcase;
+  private activeLevel: LevelInstance | null = null;
+  private endlessGen: EndlessCourseGenerator | null = null;
+  private boss: AegisSentinel | null = null;
+
+  private currentStageId: StageId = 1;
+  private runTime = 0;
+  private retries = 0;
+  private shardsCollected = 0;
+  private checkpointIndex = 0;
+  private bannerTimer = 0;
+  private bannerText = '';
+
+  // Slow-motion burst when Aegis Sentinel shatters
+  private slowMoTimer = 0;
+
+  // Endless mode trackers
+  private endlessMaxDistance = 0;
+  private endlessCombo = 0;
+  private endlessMaxCombo = 0;
+  private endlessComboTimer = 0;
+
+  // Frame timing & FPS smoothing
+  private lastFrameMs = 0;
+  private elapsed = 0;
+  private fpsSmoothed = 60;
+  private rafId = 0;
+
+  constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
+    this.save = new SaveManager();
+    this.audio = new AudioEngine();
+    this.renderer = new GameRenderer(canvas);
+    this.env = new SkyEnvironment(this.renderer.scene);
+    this.particles = new ParticleSystem();
+    this.renderer.scene.add(this.particles.group);
+
+    this.input = new InputManager(canvas);
+    this.cameraRig = new ThirdPersonCamera();
+    this.player = new PlayerController();
+    this.playerMesh = new PlayerMesh();
+    this.palette = new LevelMaterialPalette();
+
+    this.renderer.scene.add(this.playerMesh.root);
+    this.renderer.scene.add(this.playerMesh.worldGroup);
+    this.playerMesh.root.visible = false;
+    this.playerMesh.worldGroup.visible = false;
+
+    this.titleShowcase = buildTitleShowcase(this.palette);
+    this.renderer.scene.add(this.titleShowcase.group);
+
+    this.ui = new UiManager(uiRoot, this.save.getData(), {
+      onPlayCampaign: () => this.startCampaign(),
+      onStartStage: (id) => this.loadStage(id),
+      onResume: () => this.resumeGameplay(),
+      onRestartStage: () => this.loadStage(this.currentStageId),
+      onReturnToTitle: () => this.enterTitleScreen(),
+      onQuitToDesktop: () => this.save.quitToDesktop(),
+      onSettingsChanged: (partial) => this.applySettings(partial),
+      onToggleFullscreen: (fs) => {
+        this.save.setNativeFullscreen(fs);
+        this.ui.syncSaveData(this.save.getData());
+      },
+      onRequestPointerLock: () => this.input.requestPointerLock(),
+      onUiClick: () => {
+        this.audio.unlock();
+        this.audio.playUiClick();
+      },
+    });
+
+    this.input.setCallbacks({
+      onUserGesture: () => this.audio.unlock(),
+      onPointerLockChange: () => {
+        // Handled seamlessly via HUD prompt and Esc pause check
+      },
+    });
+
+    this.save.setListeners({
+      onSaveSynced: (data) => {
+        this.applySettings(data.settings, false);
+        this.ui.syncSaveData(data);
+      },
+      onFullscreenChange: () => {
+        this.ui.syncSaveData(this.save.getData());
+      },
+    });
+
+    // Apply initial saved settings
+    this.applySettings(this.save.getSettings(), false);
+
+    // Browser/preview F11 / Alt+Enter fullscreen shortcut fallback (native launcher also handles it)
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'F11' || (e.altKey && e.code === 'Enter')) {
+        if (!this.save.hasNativeHost()) {
+          e.preventDefault();
+          const next = !this.save.getSettings().fullscreen;
+          this.save.setNativeFullscreen(next);
+          this.ui.syncSaveData(this.save.getData());
+        }
+      }
+    });
+
+    this.lastFrameMs = performance.now();
+    this.loop(this.lastFrameMs);
+  }
+
+  private applySettings(partial: Partial<GameSettings>, persist = true): void {
+    const settings = persist ? this.save.updateSettings(partial) : { ...this.save.getSettings(), ...partial };
+    const { shadows, shadowSize } = this.renderer.applyGraphics(
+      settings.graphicsPreset,
+      settings.bloomEnabled,
+    );
+    this.env.setShadowQuality(shadows, shadowSize);
+    this.renderer.setBaseFov(settings.fov);
+    this.input.setSensitivity(settings.mouseSensitivity);
+    this.input.setInvertY(settings.invertY);
+    this.audio.setVolumes(settings.masterVolume, settings.sfxVolume, settings.musicVolume);
+  }
+
+  private startCampaign(): void {
+    const stages = this.save.getData().stages;
+    let nextStage: StageId = 1;
+    if (stages['1'].cleared && !stages['2'].cleared) nextStage = 2;
+    else if (stages['1'].cleared && stages['2'].cleared && !stages['3'].cleared) nextStage = 3;
+    this.loadStage(nextStage);
+  }
+
+  private clearActiveStage(): void {
+    if (this.activeLevel) {
+      this.renderer.scene.remove(this.activeLevel.group);
+      this.activeLevel = null;
+    }
+    if (this.boss) {
+      this.renderer.scene.remove(this.boss.group);
+      this.boss = null;
+    }
+    this.endlessGen = null;
+    this.particles.clear();
+    this.playerMesh.clearTrails();
+    this.audio.setBossIntensity(0);
+  }
+
+  public enterTitleScreen(): void {
+    this.clearActiveStage();
+    this.titleShowcase.group.visible = true;
+    this.playerMesh.root.visible = false;
+    this.playerMesh.worldGroup.visible = false;
+    this.input.setPointerLockEnabled(false);
+    this.input.releasePointerLock();
+    this.ui.syncSaveData(this.save.getData());
+    this.ui.setScreen('title');
+  }
+
+  public loadStage(stageId: StageId): void {
+    this.audio.unlock();
+    this.clearActiveStage();
+    this.titleShowcase.group.visible = false;
+    this.currentStageId = stageId;
+
+    if (stageId === 1) {
+      this.activeLevel = buildStage1(this.palette);
+    } else if (stageId === 2) {
+      this.activeLevel = buildStage2(this.palette);
+    } else if (stageId === 3) {
+      this.activeLevel = buildStage3(this.palette);
+      if (this.activeLevel.bossArenaCenter) {
+        const c = this.activeLevel.bossArenaCenter;
+        this.boss = new AegisSentinel(c.x, c.y, c.z, c.radius);
+        this.renderer.scene.add(this.boss.group);
+      }
+    } else {
+      this.endlessGen = new EndlessCourseGenerator(this.palette);
+      this.activeLevel = this.endlessGen.level;
+    }
+
+    this.renderer.scene.add(this.activeLevel.group);
+    this.playerMesh.root.visible = true;
+    this.playerMesh.worldGroup.visible = true;
+
+    this.player.endlessBoost = stageId === 4;
+    this.player.setSpawn(
+      this.activeLevel.spawn.x,
+      this.activeLevel.spawn.y,
+      this.activeLevel.spawn.z,
+    );
+    this.player.respawn();
+    this.cameraRig.reset(
+      this.activeLevel.spawn.x,
+      this.activeLevel.spawn.y,
+      this.activeLevel.spawn.z,
+      this.activeLevel.spawn.yaw,
+    );
+
+    this.runTime = 0;
+    this.retries = 0;
+    this.shardsCollected = 0;
+    this.checkpointIndex = 0;
+    this.slowMoTimer = 0;
+    this.endlessMaxDistance = 0;
+    this.endlessCombo = 0;
+    this.endlessMaxCombo = 0;
+    this.endlessComboTimer = 0;
+
+    this.showToast(
+      stageId === 4
+        ? 'Endless Sky-Course — Chain Shards & Flow Forward!'
+        : this.activeLevel.stageName,
+      2.6,
+    );
+
+    this.input.clearTransient();
+    this.input.setPointerLockEnabled(true);
+    this.ui.setScreen('playing');
+    this.input.requestPointerLock();
+  }
+
+  private pauseGameplay(): void {
+    if (this.ui.getScreen() !== 'playing') return;
+    this.input.setPointerLockEnabled(false);
+    this.input.releasePointerLock();
+    this.ui.setScreen('paused');
+  }
+
+  private resumeGameplay(): void {
+    if (!this.activeLevel) return;
+    this.input.clearTransient();
+    this.input.setPointerLockEnabled(true);
+    this.ui.setScreen('playing');
+    this.input.requestPointerLock();
+  }
+
+  private showToast(text: string, duration = 2.2): void {
+    this.bannerText = text;
+    this.bannerTimer = duration;
+  }
+
+  private loop = (nowMs: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+
+    const instFps = 1 / rawDt;
+    this.fpsSmoothed += (instFps - this.fpsSmoothed) * 0.1;
+
+    const screen = this.ui.getScreen();
+    const input = this.input.poll(rawDt);
+
+    if (screen === 'title' || screen === 'stage-select' || (screen === 'settings' && !this.activeLevel)) {
+      this.elapsed += rawDt;
+      this.titleShowcase.update(this.elapsed);
+      this.cameraRig.updateTitleOrbit(this.renderer.camera, this.titleShowcase.center, this.elapsed);
+      this.env.update(this.elapsed, 0, 0, 0);
+      this.renderer.render();
+      return;
+    }
+
+    if (screen === 'paused') {
+      if (input.pausePressed) {
+        this.resumeGameplay();
+      }
+      this.renderer.render();
+      return;
+    }
+
+    if (screen !== 'playing' || !this.activeLevel) {
+      this.elapsed += rawDt * 0.4;
+      this.particles.update(rawDt * 0.4);
+      this.renderer.render();
+      return;
+    }
+
+    // Handle Esc / Gamepad Start pause cleanly
+    if (input.pausePressed) {
+      this.pauseGameplay();
+      this.renderer.render();
+      return;
+    }
+
+    // Dramatic slow-motion burst when Aegis Sentinel shatters
+    let timeScale = 1.0;
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      timeScale = 0.25;
+    }
+    const dt = rawDt * timeScale;
+    this.elapsed += dt;
+    this.runTime += dt;
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - rawDt);
+    }
+
+    // Instant respawn at last activated checkpoint (R)
+    if (input.respawnPressed) {
+      if (this.currentStageId === 4) {
+        this.finishEndlessRun();
+        return;
+      }
+      this.retries++;
+      this.player.respawn();
+      this.audio.playHurt();
+      this.showToast('Respawned at Checkpoint', 1.4);
+    }
+
+    // 1. Apply camera mouse-look / right-stick orbit
+    this.cameraRig.applyLook(input.lookDeltaX, input.lookDeltaY);
+
+    // 2. Update moving platforms, crumbling hex tiles, jump pads, shards, portal
+    updateLevelDynamics(
+      this.activeLevel,
+      this.elapsed,
+      dt,
+      this.player.state.groundPlatformId,
+      () => this.audio.playCrumbleWarn(),
+      () => {
+        this.audio.playCrumbleBreak();
+        this.particles.spawnBurst(
+          this.player.state.x,
+          this.player.state.y,
+          this.player.state.z,
+          0xffa73b,
+          12,
+          5.5,
+          0.45,
+          0.9,
+          14,
+        );
+      },
+    );
+
+    // 3. Step player physics & collisions
+    const events = this.player.step(
+      input,
+      this.cameraRig.yaw,
+      this.activeLevel.colliders,
+      this.activeLevel.killY,
+      dt,
+    );
+
+    if (events.jumped) {
+      this.audio.playJump();
+      this.playerMesh.triggerJumpSquash(false);
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.1,
+        this.player.state.z,
+        0x38b6ff,
+        8,
+        4.2,
+        0.35,
+        0.7,
+        8,
+      );
+    }
+    if (events.doubleJumped) {
+      this.audio.playDoubleJump();
+      this.playerMesh.triggerJumpSquash(true);
+      this.particles.spawnRing(
+        this.player.state.x,
+        this.player.state.y + 0.12,
+        this.player.state.z,
+        0x38b6ff,
+        0.45,
+        3.1,
+        0.34,
+        0.3,
+      );
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.12,
+        this.player.state.z,
+        0x7be4ff,
+        14,
+        5.5,
+        0.4,
+        0.85,
+        5,
+      );
+    }
+    if (events.dashed) {
+      this.audio.playAirDash();
+      this.playerMesh.triggerDashPose();
+      this.particles.spawnRing(
+        this.player.state.x,
+        this.player.state.y + 0.9,
+        this.player.state.z,
+        0x38b6ff,
+        0.35,
+        2.2,
+        0.24,
+        0,
+      );
+    }
+    if (this.player.isDashing()) {
+      this.particles.spawnDashStreak(
+        this.player.state.x,
+        this.player.state.y,
+        this.player.state.z,
+        this.player.dashDirX,
+        this.player.dashDirZ,
+      );
+    }
+    if (events.landed) {
+      this.audio.playLand(events.landingSpeed);
+      this.playerMesh.triggerLandSquash(events.landingSpeed);
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.08,
+        this.player.state.z,
+        0x9bd8ff,
+        6,
+        3.0,
+        0.3,
+        0.65,
+        9,
+      );
+    }
+
+    if (events.fellOut) {
+      if (this.currentStageId === 4) {
+        this.finishEndlessRun();
+        return;
+      }
+      this.retries++;
+      this.player.respawn();
+      this.audio.playHurt();
+      this.playerMesh.triggerDamageFlash();
+      this.showToast('Returned to Checkpoint', 1.4);
+    }
+
+    // 4. Jump Pads interaction
+    for (let i = 0; i < this.activeLevel.jumpPads.length; i++) {
+      const pad = this.activeLevel.jumpPads[i];
+      if (pad.cooldown > 0) continue;
+      const distXZ = Math.hypot(this.player.state.x - pad.x, this.player.state.z - pad.z);
+      const dy = this.player.state.y - pad.y;
+      if (distXZ <= pad.radius && dy >= -0.6 && dy <= 1.35) {
+        pad.cooldown = 0.32;
+        this.player.applyJumpPad(pad.boostVy, pad.forwardBoost, pad.dirX, pad.dirZ);
+        this.audio.playJumpPad();
+        this.playerMesh.triggerJumpSquash(false);
+        this.particles.spawnRing(pad.x, pad.y + 0.35, pad.z, 0x38b6ff, 0.8, 3.8, 0.38, 3.2);
+        this.particles.spawnBurst(pad.x, pad.y + 0.4, pad.z, 0x38b6ff, 16, 7.2, 0.48, 0.9, 4);
+      }
+    }
+
+    // 5. Shards collection
+    for (let i = 0; i < this.activeLevel.shards.length; i++) {
+      const s = this.activeLevel.shards[i];
+      if (s.collected) continue;
+      const d = Math.hypot(
+        this.player.state.x - s.x,
+        this.player.state.y + 0.95 - s.mesh.position.y,
+        this.player.state.z - s.z,
+      );
+      if (d <= 1.55) {
+        s.collected = true;
+        s.mesh.visible = false;
+        this.shardsCollected++;
+        if (this.currentStageId === 4) {
+          this.endlessCombo++;
+          this.endlessMaxCombo = Math.max(this.endlessMaxCombo, this.endlessCombo);
+          this.endlessComboTimer = 4.2;
+        }
+        this.audio.playShard(this.currentStageId === 4 ? this.endlessCombo : this.shardsCollected % 8);
+        this.particles.spawnBurst(s.x, s.mesh.position.y, s.z, 0x7be4ff, 12, 5.2, 0.42, 0.85, 4);
+      }
+    }
+
+    // 6. Checkpoint beacons
+    for (let i = 0; i < this.activeLevel.checkpoints.length; i++) {
+      const cp = this.activeLevel.checkpoints[i];
+      if (cp.activated) continue;
+      const d = Math.hypot(this.player.state.x - cp.x, this.player.state.z - cp.z);
+      if (d <= 2.75 && Math.abs(this.player.state.y - cp.y) <= 2.4) {
+        cp.activated = true;
+        cp.crystalMat.color.setHex(0x7be4ff);
+        cp.crystalMat.emissive.setHex(0x38b6ff);
+        cp.crystalMat.emissiveIntensity = 2.6;
+        (cp.beam.material as THREE.MeshBasicMaterial).opacity = 0.34;
+        this.checkpointIndex = Math.max(this.checkpointIndex, cp.index);
+        this.player.setSpawn(cp.x, cp.y + 1.2, cp.z);
+        this.audio.playCheckpoint();
+        this.particles.spawnRing(cp.x, cp.y + 0.2, cp.z, 0x38b6ff, 0.8, 4.2, 0.48, 1.5);
+        this.showToast(`Checkpoint ${cp.index} Activated`, 2.0);
+      }
+    }
+
+    // 7. Aegis Sentinel Boss encounter (Stage 3)
+    if (this.boss && this.activeLevel.portal) {
+      const bossRes = this.boss.update(
+        this.player.state.x,
+        this.player.state.y,
+        this.player.state.z,
+        this.player.state.vy,
+        this.player.invulnTimer > 0,
+        this.elapsed,
+        dt,
+      );
+
+      this.audio.setBossIntensity(this.boss.active && !this.boss.defeated ? 1 : 0);
+
+      if (bossRes.shockwaveSpawned) {
+        this.audio.playShockwave();
+      }
+
+      if (bossRes.hitCore) {
+        const core = this.boss.getCoreWorldPosition();
+        // Bounce player cleanly upward and slightly away from core
+        const outX = this.player.state.x - core.x;
+        const outZ = this.player.state.z - core.z;
+        const outLen = Math.max(0.1, Math.hypot(outX, outZ));
+        this.player.state.vy = 16.5;
+        this.player.state.vx = (outX / outLen) * 10.5;
+        this.player.state.vz = (outZ / outLen) * 10.5;
+        this.player.canDoubleJump = true;
+        this.player.invulnTimer = 1.1;
+
+        this.cameraRig.addShake(0.65, 0.32);
+
+        if (bossRes.bossDefeatedNow) {
+          this.slowMoTimer = 1.05;
+          this.audio.playBossShatter();
+          this.particles.spawnBurst(core.x, core.y, core.z, 0xffa73b, 48, 16, 1.1, 1.8, 7);
+          this.particles.spawnBurst(core.x, core.y - 1.5, core.z, 0x38b6ff, 44, 14, 1.0, 1.6, 5);
+          this.particles.spawnRing(core.x, core.y - 1.5, core.z, 0xffa73b, 1.0, 16.0, 0.85, 0.5);
+          setPortalLocked(this.activeLevel.portal, false);
+          this.showToast('AEGIS SENTINEL SHATTERED — EXIT PORTAL UNLOCKED!', 4.0);
+        } else {
+          this.audio.playBossHit();
+          this.particles.spawnBurst(core.x, core.y, core.z, 0xffc857, 26, 10, 0.65, 1.2, 8);
+          this.particles.spawnRing(core.x, core.y, core.z, 0x38b6ff, 0.6, 5.4, 0.42, 0.2);
+          this.showToast(`Sentinel Core Hit! (${this.boss.hp} Remaining)`, 2.2);
+        }
+      }
+
+      if (bossRes.playerDamaged) {
+        this.player.invulnTimer = 1.05;
+        this.player.state.vx = bossRes.knockX * 11.5;
+        this.player.state.vz = bossRes.knockZ * 11.5;
+        this.player.state.vy = Math.max(this.player.state.vy, 7.5);
+        this.audio.playHurt();
+        this.playerMesh.triggerDamageFlash();
+        this.cameraRig.addShake(0.42, 0.2);
+      }
+    }
+
+    // 8. Stage 4 Endless streaming & metrics
+    if (this.endlessGen) {
+      this.endlessGen.ensureAhead(this.player.state.z);
+      const dist = Math.max(0, -this.player.state.z);
+      if (dist > this.endlessMaxDistance) {
+        this.endlessMaxDistance = dist;
+      }
+      if (this.endlessComboTimer > 0) {
+        this.endlessComboTimer = Math.max(0, this.endlessComboTimer - dt);
+        if (this.endlessComboTimer === 0) {
+          this.endlessCombo = 0;
+        }
+      }
+    }
+
+    // 9. Exit Portal completion check
+    if (this.activeLevel.portal) {
+      const p = this.activeLevel.portal;
+      const distPortal = Math.hypot(
+        this.player.state.x - p.x,
+        this.player.state.z - p.z,
+      );
+      if (distPortal <= p.radius && Math.abs(this.player.state.y - p.y) <= 3.5) {
+        if (p.locked) {
+          this.showToast('Portal Locked — Shatter the Aegis Sentinel First!', 1.5);
+        } else {
+          this.completeCampaignStage();
+          return;
+        }
+      }
+    }
+
+    // 10. Visual updates: Player mesh, camera, FOV kick, particles, sky dome, HUD
+    this.playerMesh.update({
+      x: this.player.state.x,
+      y: this.player.state.y,
+      z: this.player.state.z,
+      vx: this.player.state.vx,
+      vy: this.player.state.vy,
+      vz: this.player.state.vz,
+      grounded: this.player.state.grounded,
+      dashing: this.player.isDashing(),
+      shadowHit: this.player.shadowHit,
+      elapsed: this.elapsed,
+      dt,
+    });
+
+    this.cameraRig.updateGameplay(
+      this.renderer.camera,
+      this.player.state.x,
+      this.player.state.y,
+      this.player.state.z,
+      this.activeLevel.colliders,
+      dt,
+    );
+
+    const fovKick = this.player.isDashing() ? 8.5 : this.player.state.vy > 18 ? 5.0 : 0;
+    this.renderer.setDynamicFovOffset(fovKick);
+    this.particles.update(dt);
+    this.env.update(this.elapsed, this.player.state.x, this.player.state.y, this.player.state.z);
+
+    const hudSnap: HudSnapshot = {
+      stageId: this.currentStageId,
+      stageName: this.activeLevel.stageName,
+      runTime: this.runTime,
+      shardsCollected: this.shardsCollected,
+      totalShards: this.activeLevel.shards.length,
+      dashCooldownProgress: this.player.getDashCooldownProgress(),
+      canDoubleJump: this.player.canDoubleJump,
+      checkpointIndex: this.checkpointIndex,
+      checkpointBannerTimer: this.bannerTimer,
+      checkpointBannerText: this.bannerText,
+      fps: this.fpsSmoothed,
+      pointerLocked: this.input.isPointerLocked(),
+      boss: this.boss
+        ? this.boss.getHudState()
+        : { active: false, name: '', hp: 0, maxHp: 3, defeated: false, hint: '' },
+      endless: {
+        active: this.currentStageId === 4,
+        distance: this.endlessMaxDistance,
+        bestDistance: this.save.getBestEndlessDistance(),
+        combo: this.endlessCombo,
+        comboTimer: this.endlessComboTimer,
+      },
+    };
+    this.ui.updateHud(hudSnap);
+    this.renderer.render();
+  };
+
+  private completeCampaignStage(): void {
+    if (!this.activeLevel || this.currentStageId === 4) return;
+    const stageId = this.currentStageId as 1 | 2 | 3;
+    const totalShards = this.activeLevel.shards.length;
+    const rank = computeRankMedal(
+      this.runTime,
+      this.activeLevel.parTimeS,
+      this.activeLevel.parTimeA,
+      this.shardsCollected,
+      totalShards,
+      this.retries,
+    );
+    const { isNewBest, unlockedEndlessNow } = this.save.recordStageClear(
+      stageId,
+      this.runTime,
+      this.shardsCollected,
+      totalShards,
+      rank,
+    );
+
+    this.audio.setBossIntensity(0);
+    this.audio.playVictory();
+    this.input.setPointerLockEnabled(false);
+    this.input.releasePointerLock();
+    this.ui.syncSaveData(this.save.getData());
+    this.ui.showStageClear({
+      stageId,
+      stageName: this.activeLevel.stageName,
+      clearTime: this.runTime,
+      shardsCollected: this.shardsCollected,
+      totalShards,
+      retries: this.retries,
+      rank,
+      isNewBest,
+      unlockedEndlessNow,
+    });
+  }
+
+  private finishEndlessRun(): void {
+    const { isNewRecord, leaderboard } = this.save.recordEndlessRun(
+      this.endlessMaxDistance,
+      this.shardsCollected,
+      this.endlessMaxCombo,
+    );
+    this.audio.playHurt();
+    this.input.setPointerLockEnabled(false);
+    this.input.releasePointerLock();
+    this.ui.syncSaveData(this.save.getData());
+    this.ui.showEndlessSummary({
+      distance: this.endlessMaxDistance,
+      shards: this.shardsCollected,
+      maxCombo: this.endlessMaxCombo,
+      timeSurvived: this.runTime,
+      isNewRecord,
+      leaderboard,
+    });
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    this.audio.dispose();
+  }
+}

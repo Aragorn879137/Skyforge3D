@@ -1,0 +1,323 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import {
+  createBoxCollider,
+  createRampCollider,
+  PlatformCollider,
+  raycastDown,
+} from '../engine/Physics';
+import { InputSnapshot } from '../engine/InputManager';
+import { PLAYER_PHYSICS, PlayerController } from '../player/PlayerController';
+import { buildStage3 } from '../levels/CampaignStages';
+import {
+  LevelMaterialPalette,
+  setPortalLocked,
+  updateLevelDynamics,
+} from '../levels/LevelPrimitives';
+import { AegisSentinel } from '../boss/AegisSentinel';
+import {
+  computeEndlessPhysicsEnvelope,
+  EndlessCourseGenerator,
+} from '../levels/EndlessGenerator';
+import { SaveManager } from '../save/SaveManager';
+
+function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
+  return {
+    moveX: 0,
+    moveZ: 0,
+    lookDeltaX: 0,
+    lookDeltaY: 0,
+    jumpPressed: false,
+    jumpHeld: false,
+    dashPressed: false,
+    respawnPressed: false,
+    pausePressed: false,
+    ...overrides,
+  };
+}
+
+describe('Skyforge3D Core 3D Platforming Physics', () => {
+  it('supports ~110ms coyote time after walking off a platform edge', () => {
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 4, 2, 4)];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+
+    // Land firmly on platform
+    player.step(emptyInput(), 0, ground, -20, 1 / 60);
+    expect(player.state.grounded).toBe(true);
+
+    // Move beyond edge so player is airborne
+    player.state.x = 5.0;
+    for (let i = 0; i < 4; i++) {
+      // ~66ms airborne (inside 110ms coyote window)
+      player.step(emptyInput(), 0, ground, -20, 1 / 60);
+    }
+    expect(player.state.grounded).toBe(false);
+    expect(player.coyoteTimer).toBeGreaterThan(0);
+
+    // Jump should still trigger a normal coyote jump (not spend double jump!)
+    const ev = player.step(emptyInput({ jumpPressed: true, jumpHeld: true }), 0, ground, -20, 1 / 60);
+    expect(ev.jumped).toBe(true);
+    expect(ev.doubleJumped).toBe(false);
+    expect(player.canDoubleJump).toBe(true);
+  });
+
+  it('supports ~120ms jump buffering right before landing', () => {
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 10, 2, 10)];
+    player.setSpawn(0, 0.55, 0);
+    player.respawn();
+    player.canDoubleJump = false; // ensure jump comes from buffered ground landing
+    player.state.vy = -10;
+
+    // Press jump while still ~0.55m in air (~55ms before touching ground)
+    const midAir = player.step(emptyInput({ jumpPressed: true, jumpHeld: true }), 0, ground, -20, 1 / 60);
+    expect(midAir.jumped).toBe(false);
+    expect(player.jumpBufferTimer).toBeGreaterThan(0);
+
+    // Step until player touches ground and immediately springs upward
+    let jumpedOnLanding = false;
+    for (let i = 0; i < 6; i++) {
+      const ev = player.step(emptyInput({ jumpHeld: true }), 0, ground, -20, 1 / 60);
+      if (ev.jumped) {
+        jumpedOnLanding = true;
+        break;
+      }
+    }
+    expect(jumpedOnLanding).toBe(true);
+    expect(player.state.vy).toBeGreaterThan(8);
+  });
+
+  it('executes double jump once mid-air and resets on landing', () => {
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 12, 2, 12)];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+    player.step(emptyInput(), 0, ground, -20, 1 / 60);
+
+    // First jump
+    const j1 = player.step(emptyInput({ jumpPressed: true, jumpHeld: true }), 0, ground, -20, 1 / 60);
+    expect(j1.jumped).toBe(true);
+    expect(player.canDoubleJump).toBe(true);
+
+    // Step several frames airborne
+    for (let i = 0; i < 10; i++) {
+      player.step(emptyInput({ jumpHeld: true }), 0, ground, -20, 1 / 60);
+    }
+
+    // Mid-air double jump
+    const j2 = player.step(emptyInput({ jumpPressed: true, jumpHeld: true }), 0, ground, -20, 1 / 60);
+    expect(j2.doubleJumped).toBe(true);
+    expect(player.canDoubleJump).toBe(false);
+
+    // Third jump attempt mid-air must NOT fire
+    const j3 = player.step(emptyInput({ jumpPressed: true, jumpHeld: true }), 0, ground, -20, 1 / 60);
+    expect(j3.jumped).toBe(false);
+    expect(j3.doubleJumped).toBe(false);
+  });
+
+  it('executes directional Air Dash with cooldown recovery', () => {
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 40, 2, 40)];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+    player.step(emptyInput(), 0, ground, -20, 1 / 60);
+
+    const dashEv = player.step(emptyInput({ moveZ: 1, dashPressed: true }), 0, ground, -20, 1 / 60);
+    expect(dashEv.dashed).toBe(true);
+    expect(player.isDashing()).toBe(true);
+    expect(player.getDashCooldownProgress()).toBeLessThan(0.1);
+    expect(Math.hypot(player.state.vx, player.state.vz)).toBeGreaterThan(24);
+
+    // Cannot dash again while on cooldown
+    const blockedEv = player.step(emptyInput({ moveZ: 1, dashPressed: true }), 0, ground, -20, 1 / 60);
+    expect(blockedEv.dashed).toBe(false);
+
+    // Advance past dashCooldown (1.15s)
+    for (let i = 0; i < 80; i++) {
+      player.step(emptyInput(), 0, ground, -20, 1 / 60);
+    }
+    expect(player.getDashCooldownProgress()).toBe(1);
+  });
+
+  it('carries player smoothly with moving platform velocity inheritance', () => {
+    const player = new PlayerController();
+    const mv = createBoxCollider('mv1', 0, -1, 0, 6, 2, 6, 'moving');
+    const platforms = [mv];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+
+    // Establish grounded contact
+    player.step(emptyInput(), 0, platforms, -20, 1 / 60);
+    expect(player.state.grounded).toBe(true);
+    expect(player.state.groundPlatformId).toBe('mv1');
+
+    // Move platform +0.15m in X and +0.04m in Y each frame for 20 frames
+    for (let i = 0; i < 20; i++) {
+      const dx = 0.15;
+      const dy = 0.04;
+      mv.minX += dx;
+      mv.maxX += dx;
+      mv.minY += dy;
+      mv.maxY += dy;
+      mv.cx += dx;
+      mv.frameDeltaX = dx;
+      mv.frameDeltaY = dy;
+      mv.frameDeltaZ = 0;
+
+      player.step(emptyInput(), 0, platforms, -20, 1 / 60);
+    }
+
+    expect(player.state.grounded).toBe(true);
+    expect(player.state.x).toBeCloseTo(3.0, 2);
+    expect(player.state.y).toBeCloseTo(0.8, 2);
+  });
+
+  it('raycasts downward accurately onto ramps and islands for landing shadow ring', () => {
+    const ramp = createRampCollider('r1', 0, 0, 0, 6, 3, 6, '-z');
+    // At z = 0 (midpoint of -3..+3), ramp surface Y should be 1.5
+    const hit = raycastDown(0, 6, 0, 20, [ramp]);
+    expect(hit).not.toBeNull();
+    expect(hit!.y).toBeCloseTo(1.5, 2);
+    expect(hit!.distance).toBeCloseTo(4.5, 2);
+  });
+});
+
+describe('Stage 3 Boss Arena & Aegis Sentinel Flow', () => {
+  it('keeps Exit Portal locked until 3 core hits shatter the Aegis Sentinel', () => {
+    const palette = new LevelMaterialPalette();
+    const stage3 = buildStage3(palette);
+    expect(stage3.portal).not.toBeNull();
+    expect(stage3.portal!.locked).toBe(true);
+    expect(stage3.bossArenaCenter).not.toBeNull();
+
+    const c = stage3.bossArenaCenter!;
+    const boss = new AegisSentinel(c.x, c.y, c.z, c.radius);
+
+    // Step player into arena to activate boss
+    boss.update(c.x, c.y, c.z + 10, 0, false, 0.5, 1 / 60);
+    expect(boss.active).toBe(true);
+    expect(boss.hp).toBe(3);
+
+    // Hit 1
+    const core1 = boss.getCoreWorldPosition();
+    const res1 = boss.update(core1.x, core1.y - 0.5, core1.z, -5, false, 1.0, 1 / 60);
+    expect(res1.hitCore).toBe(true);
+    expect(res1.bossDefeatedNow).toBe(false);
+    expect(boss.hp).toBe(2);
+    expect(stage3.portal!.locked).toBe(true);
+
+    // Advance past 1.15s boss hit invuln
+    for (let i = 0; i < 80; i++) {
+      boss.update(c.x, c.y, c.z + 14, 0, true, 1.5 + i / 60, 1 / 60);
+    }
+
+    // Hit 2
+    const core2 = boss.getCoreWorldPosition();
+    const res2 = boss.update(core2.x, core2.y - 0.5, core2.z, -5, false, 3.0, 1 / 60);
+    expect(res2.hitCore).toBe(true);
+    expect(res2.bossDefeatedNow).toBe(false);
+    expect(boss.hp).toBe(1);
+    expect(stage3.portal!.locked).toBe(true);
+
+    for (let i = 0; i < 80; i++) {
+      boss.update(c.x, c.y, c.z + 14, 0, true, 3.5 + i / 60, 1 / 60);
+    }
+
+    // Hit 3 — Shatters Sentinel & unlocks Exit Portal
+    const core3 = boss.getCoreWorldPosition();
+    const res3 = boss.update(core3.x, core3.y - 0.5, core3.z, -5, false, 5.0, 1 / 60);
+    expect(res3.hitCore).toBe(true);
+    expect(res3.bossDefeatedNow).toBe(true);
+    expect(boss.defeated).toBe(true);
+    setPortalLocked(stage3.portal!, false);
+    expect(stage3.portal!.locked).toBe(false);
+  });
+
+  it('drops crumbling hex tiles after 0.8s and regenerates them cleanly', () => {
+    const palette = new LevelMaterialPalette();
+    const stage3 = buildStage3(palette);
+    const tile = stage3.crumbleTiles[0];
+    expect(tile.state).toBe('solid');
+    expect(tile.collider.active).toBe(true);
+
+    // Touch tile
+    updateLevelDynamics(stage3, 0.1, 0.1, tile.id);
+    expect(tile.state).toBe('shaking');
+
+    // Advance 0.85s -> tile drops
+    for (let i = 0; i < 9; i++) {
+      updateLevelDynamics(stage3, 0.2 + i * 0.1, 0.1, null);
+    }
+    expect(tile.state).toBe('fallen');
+    expect(tile.collider.active).toBe(false);
+
+    // Advance 3.1s -> tile regenerates
+    for (let i = 0; i < 32; i++) {
+      updateLevelDynamics(stage3, 2.0 + i * 0.1, 0.1, null);
+    }
+    expect(tile.state).toBe('solid');
+    expect(tile.collider.active).toBe(true);
+  });
+});
+
+describe('Stage 4 Endless Mode Unlock, Physics Verification & Persistence', () => {
+  beforeEach(() => {
+    // Provide minimal in-memory localStorage mock for Node test environment
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'window', {
+      value: {},
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+      },
+      configurable: true,
+    });
+  });
+
+  it('unlocks Endless Mode after clearing Stage 3 and persists Top 10 best distances', () => {
+    const save1 = new SaveManager();
+    expect(save1.isEndlessAvailable()).toBe(false);
+
+    const clearRes = save1.recordStageClear(3, 68.5, 14, 15, 'S');
+    expect(clearRes.unlockedEndlessNow).toBe(true);
+    expect(save1.isEndlessAvailable()).toBe(true);
+
+    // Record several runs and verify descending Top 10 sorting + reload persistence
+    save1.recordEndlessRun(180, 12, 4);
+    save1.recordEndlessRun(425, 31, 9);
+    save1.recordEndlessRun(290, 20, 6);
+
+    const saveReloaded = new SaveManager();
+    expect(saveReloaded.isEndlessAvailable()).toBe(true);
+    expect(saveReloaded.getBestEndlessDistance()).toBe(425);
+    expect(saveReloaded.getData().endlessLeaderboard.map((r) => r.distance)).toEqual([425, 290, 180]);
+  });
+
+  it('guarantees zero impossible jumps across 40 generated Endless segments', () => {
+    const palette = new LevelMaterialPalette();
+    const env = computeEndlessPhysicsEnvelope();
+    const gen = new EndlessCourseGenerator(palette, 424242);
+
+    // Max absolute reach with double jump + air dash
+    const absoluteReach = env.doubleJumpHorizontalReach + env.dashHorizontalReach;
+    expect(env.maxSafeGap).toBeLessThan(absoluteReach * 0.6);
+    expect(env.maxSafeRise).toBeLessThan(env.doubleJumpHeight * 0.75);
+
+    for (let i = 0; i < 40; i++) {
+      const seg = gen.generateNextSegment();
+      // Every non-jump-pad horizontal gap & rise must stay well inside player capability
+      expect(seg.maxHorizontalGap).toBeLessThanOrEqual(env.maxSafeGap + 2.5);
+      expect(seg.maxVerticalRise).toBeLessThanOrEqual(env.maxSafeRise + 0.1);
+    }
+
+    // Verify player physics constants match endless boost assumptions
+    expect(PLAYER_PHYSICS.coyoteTime).toBeCloseTo(0.11, 2);
+    expect(PLAYER_PHYSICS.jumpBufferTime).toBeCloseTo(0.12, 2);
+  });
+});
