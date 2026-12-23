@@ -1,8 +1,10 @@
 import {
+  createDefaultOpenWorldSave,
   createDefaultSaveData,
   DEFAULT_SETTINGS,
   EndlessRunRecord,
   GameSettings,
+  OpenWorldSaveData,
   RankMedal,
   SaveData,
 } from '../types';
@@ -175,6 +177,15 @@ export class SaveManager {
     return this.data.endlessLeaderboard[0]?.distance ?? 0;
   }
 
+  public getOpenWorldSave(): OpenWorldSaveData {
+    return this.data.openWorld;
+  }
+
+  public updateOpenWorldSave(mutator: (ow: OpenWorldSaveData) => void): void {
+    mutator(this.data.openWorld);
+    this.persist();
+  }
+
   private persist(): void {
     this.saveToLocalStorage();
     if (this.isNativeHost && window.chrome?.webview) {
@@ -206,6 +217,8 @@ export class SaveManager {
 
   private mergeSaveData(incoming: Partial<SaveData>): SaveData {
     const base = createDefaultSaveData();
+    const defaultOw = createDefaultOpenWorldSave();
+    const incomingOw = incoming.openWorld;
     return {
       version: 1,
       campaignCleared: Boolean(incoming.campaignCleared),
@@ -218,6 +231,21 @@ export class SaveManager {
       endlessLeaderboard: Array.isArray(incoming.endlessLeaderboard)
         ? incoming.endlessLeaderboard.slice(0, 10)
         : [],
+      openWorld: {
+        unlockedBeacons: Array.isArray(incomingOw?.unlockedBeacons)
+          ? Array.from(new Set(['hub', ...incomingOw.unlockedBeacons]))
+          : defaultOw.unlockedBeacons,
+        collectedRelics: Array.isArray(incomingOw?.collectedRelics)
+          ? incomingOw.collectedRelics
+          : [],
+        collectedShards: Array.isArray(incomingOw?.collectedShards)
+          ? incomingOw.collectedShards
+          : [],
+        completedChallenges: Array.isArray(incomingOw?.completedChallenges)
+          ? incomingOw.completedChallenges
+          : [],
+        worldSentinelDefeated: Boolean(incomingOw?.worldSentinelDefeated),
+      },
       settings: {
         ...DEFAULT_SETTINGS,
         ...(incoming.settings ?? {}),

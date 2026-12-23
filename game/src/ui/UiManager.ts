@@ -11,9 +11,11 @@ import {
 
 export interface UiCallbacks {
   onPlayCampaign: () => void;
+  onStartOpenWorld: () => void;
   onStartStage: (stageId: StageId) => void;
   onResume: () => void;
   onRestartStage: () => void;
+  onToggleWorldMap: () => void;
   onReturnToTitle: () => void;
   onQuitToDesktop: () => void;
   onSettingsChanged: (partial: Partial<GameSettings>) => void;
@@ -37,6 +39,7 @@ export class UiManager {
   private screen: GameScreen = 'title';
   private returnScreenFromSettings: 'title' | 'paused' = 'title';
   private settingsTab: 'display' | 'controls' | 'audio' = 'display';
+  private isOpenWorldMode = false;
 
   private saveData: SaveData;
   private lastStageSummary: StageClearSummary | null = null;
@@ -48,6 +51,7 @@ export class UiManager {
     stageTitle: HTMLElement;
     checkpointMeta: HTMLElement;
     fpsMeta: HTMLElement;
+    timerLabel: HTMLElement;
     timerVal: HTMLElement;
     shardsVal: HTMLElement;
     bossWrap: HTMLElement;
@@ -57,11 +61,17 @@ export class UiManager {
     endlessDist: HTMLElement;
     endlessBest: HTMLElement;
     endlessCombo: HTMLElement;
+    owWrap: HTMLElement;
+    owHeading: HTMLElement;
+    owRelics: HTMLElement;
+    owChallenge: HTMLElement;
+    grappleReticle: HTMLElement;
     toast: HTMLElement;
     dashCircle: SVGCircleElement;
     dashLabel: HTMLElement;
     doubleJumpPip: HTMLElement;
     movementPip: HTMLElement;
+    controlsHintPip: HTMLElement;
     pointerPrompt: HTMLElement;
   } | null = null;
 
@@ -70,6 +80,14 @@ export class UiManager {
     this.saveData = initialSave;
     this.callbacks = callbacks;
     this.render();
+  }
+
+  public getRoot(): HTMLElement {
+    return this.root;
+  }
+
+  public setOpenWorldMode(active: boolean): void {
+    this.isOpenWorldMode = active;
   }
 
   public getScreen(): GameScreen {
@@ -106,14 +124,31 @@ export class UiManager {
   public updateHud(snap: HudSnapshot): void {
     if (this.screen !== 'playing' || !this.hudRefs) return;
     const h = this.hudRefs;
+    const ow = snap.openWorld;
 
-    h.stageTitle.textContent = snap.stageName;
-    h.checkpointMeta.textContent =
-      snap.stageId === 4
-        ? 'ENDLESS FLOW'
-        : snap.checkpointIndex > 0
-          ? `CHECKPOINT ${snap.checkpointIndex}`
-          : 'START ZONE';
+    if (ow?.active) {
+      h.stageTitle.textContent = ow.regionName.toUpperCase();
+      h.checkpointMeta.textContent = `BEACONS ${ow.beaconsUnlocked}/${ow.totalBeacons} · [M] MAP`;
+      h.timerLabel.textContent = 'Core Relics';
+      h.timerVal.textContent = `${ow.relicsCollected} / ${ow.totalRelics}`;
+      h.shardsVal.textContent = `${snap.shardsCollected} / ${snap.totalShards}`;
+      h.controlsHintPip.textContent = '[HOLD SPACE] GLIDE · [E] GRAPPLE · [M] MAP · [ESC] PAUSE';
+    } else {
+      h.stageTitle.textContent = snap.stageName;
+      h.checkpointMeta.textContent =
+        snap.stageId === 4
+          ? 'ENDLESS FLOW'
+          : snap.checkpointIndex > 0
+            ? `CHECKPOINT ${snap.checkpointIndex}`
+            : 'START ZONE';
+      h.timerLabel.textContent = 'Run Time';
+      h.timerVal.textContent = formatTime(snap.runTime);
+      h.shardsVal.textContent =
+        snap.stageId === 4
+          ? `${snap.shardsCollected}`
+          : `${snap.shardsCollected} / ${snap.totalShards}`;
+      h.controlsHintPip.textContent = '[C/CTRL] SLIDE · [R] RESPAWN · [ESC] PAUSE';
+    }
 
     if (this.saveData.settings.showFps) {
       h.fpsMeta.classList.remove('hidden');
@@ -121,12 +156,6 @@ export class UiManager {
     } else {
       h.fpsMeta.classList.add('hidden');
     }
-
-    h.timerVal.textContent = formatTime(snap.runTime);
-    h.shardsVal.textContent =
-      snap.stageId === 4
-        ? `${snap.shardsCollected}`
-        : `${snap.shardsCollected} / ${snap.totalShards}`;
 
     // Boss overhead HP bar
     if (snap.boss.active) {
@@ -139,6 +168,33 @@ export class UiManager {
       h.bossWrap.classList.add('hidden');
     }
 
+    // Open World Compass & Timed Challenge Strip (hidden while boss bar is active)
+    if (ow?.active && !snap.boss.active) {
+      h.owWrap.classList.remove('hidden');
+      const normDeg = (((-ow.playerYaw * 180) / Math.PI) % 360 + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      const cardinal = dirs[Math.round(normDeg / 45) % 8];
+      h.owHeading.textContent = `${cardinal} · ${Math.round(normDeg)}°`;
+      h.owRelics.textContent = `◆ ${ow.relicsCollected}/${ow.totalRelics} RELICS`;
+      if (ow.challengeActive) {
+        h.owChallenge.classList.remove('hidden');
+        h.owChallenge.textContent = `${ow.challengeName} · RINGS ${ow.challengeProgress} · ${ow.challengeTimeLeft.toFixed(1)}s`;
+      } else {
+        h.owChallenge.classList.add('hidden');
+      }
+    } else {
+      h.owWrap.classList.add('hidden');
+    }
+
+    // Crisp on-screen Grapple Lock-On Reticle
+    if (ow?.grappleTarget?.visible) {
+      h.grappleReticle.classList.remove('hidden');
+      h.grappleReticle.style.left = `${(ow.grappleTarget.screenX * 100).toFixed(2)}%`;
+      h.grappleReticle.style.top = `${(ow.grappleTarget.screenY * 100).toFixed(2)}%`;
+    } else {
+      h.grappleReticle.classList.add('hidden');
+    }
+
     // Endless banner
     if (snap.endless.active) {
       h.endlessWrap.classList.remove('hidden');
@@ -149,7 +205,7 @@ export class UiManager {
       h.endlessWrap.classList.add('hidden');
     }
 
-    // Checkpoint / Portal toast
+    // Checkpoint / Portal / Beacon / Relic toast
     if (snap.checkpointBannerTimer > 0 && snap.checkpointBannerText) {
       h.toast.classList.remove('hidden');
       h.toast.textContent = snap.checkpointBannerText;
@@ -157,24 +213,39 @@ export class UiManager {
       h.toast.classList.add('hidden');
     }
 
-    // Air Dash Cooldown SVG Ring (radius 28 -> circumference ~175.93)
+    // Air Dash Cooldown SVG Ring
     const circ = 2 * Math.PI * 28;
     const offset = circ * (1 - snap.dashCooldownProgress);
     h.dashCircle.style.strokeDashoffset = `${offset.toFixed(1)}`;
-    h.dashCircle.style.stroke = snap.dashCooldownProgress >= 0.999 ? '#38b6ff' : '#ffa73b';
+    h.dashCircle.style.stroke = snap.dashCooldownProgress >= 0.999 ? '#2fe6c8' : '#ffc043';
     h.dashLabel.textContent = snap.dashCooldownProgress >= 0.999 ? 'DASH' : 'WAIT';
 
     h.doubleJumpPip.classList.toggle('spent', !snap.canDoubleJump);
-    if (snap.wallRunning) {
+    if (ow?.onLaunchRail) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = 'BOOST LAUNCH RAIL';
+      h.movementPip.style.color = '#ffc043';
+      h.movementPip.style.borderColor = 'rgba(255, 192, 67, 0.8)';
+    } else if (ow?.inThermal) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = 'THERMAL UPDRAFT · SOARING';
+      h.movementPip.style.color = '#2fe6c8';
+      h.movementPip.style.borderColor = 'rgba(47, 230, 200, 0.8)';
+    } else if (ow?.gliding) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = 'ENERGY GLIDER ACTIVE';
+      h.movementPip.style.color = '#2fe6c8';
+      h.movementPip.style.borderColor = 'rgba(47, 230, 200, 0.75)';
+    } else if (snap.wallRunning) {
       h.movementPip.classList.remove('hidden');
       h.movementPip.textContent = 'WALL RUN · SPACE TO WALL-JUMP';
-      h.movementPip.style.color = '#38b6ff';
-      h.movementPip.style.borderColor = 'rgba(56, 182, 255, 0.7)';
+      h.movementPip.style.color = '#2fe6c8';
+      h.movementPip.style.borderColor = 'rgba(47, 230, 200, 0.7)';
     } else if (snap.sliding) {
       h.movementPip.classList.remove('hidden');
       h.movementPip.textContent = 'SLIDING · SPACE FOR BOOST JUMP';
-      h.movementPip.style.color = '#ffa73b';
-      h.movementPip.style.borderColor = 'rgba(255, 167, 59, 0.7)';
+      h.movementPip.style.color = '#ffc043';
+      h.movementPip.style.borderColor = 'rgba(255, 192, 67, 0.7)';
     } else {
       h.movementPip.classList.add('hidden');
     }
@@ -214,6 +285,7 @@ export class UiManager {
     const endlessAvailable =
       this.saveData.endlessUnlocked || this.saveData.settings.unlockEndlessOverride;
     const bestEndless = this.saveData.endlessLeaderboard[0]?.distance ?? 0;
+    const owRelics = this.saveData.openWorld?.collectedRelics?.length ?? 0;
 
     const wrap = document.createElement('div');
     wrap.className = 'screen-overlay title-screen';
@@ -222,10 +294,14 @@ export class UiManager {
         <div>
           <div class="brand-eyebrow">Standalone 3D Sky-Meadow Platformer</div>
           <h1 class="brand-title">SKYFORGE<span>3D</span></h1>
-          <p class="brand-sub">Soar across sunlit floating sky-meadows, slide & wall-run ancient ruins, shatter the Aegis Sentinel, and conquer the endless course.</p>
+          <p class="brand-sub">Soar across sunlit floating sky-meadows, slide & wall-run ancient ruins, shatter the Aegis Sentinel, or freely explore the Sky Archipelago.</p>
         </div>
         <nav class="menu-stack" aria-label="Main Menu">
-          <button id="btn-play-campaign" class="btn btn-primary">
+          <button id="btn-open-world" class="btn btn-primary">
+            <span>Open World — Sky Archipelago</span>
+            <span class="btn-tag">${owRelics}/5 Relics</span>
+          </button>
+          <button id="btn-play-campaign" class="btn">
             <span>Play Campaign</span>
             <span class="btn-tag">3 Stages</span>
           </button>
@@ -251,17 +327,21 @@ export class UiManager {
       </main>
       <div class="controls-footer">
         <span><kbd>WASD</kbd> Move</span>
-        <span><kbd>Space</kbd> Jump / Double Jump / Wall Jump</span>
+        <span><kbd>Space</kbd> Jump / Glide</span>
         <span><kbd>C</kbd> / <kbd>Ctrl</kbd> Slide</span>
-        <span><kbd>Shift</kbd> / <kbd>RMB</kbd> Air Dash</span>
-        <span><kbd>R</kbd> Checkpoint</span>
+        <span><kbd>Shift</kbd> / <kbd>RMB</kbd> Dash</span>
+        <span><kbd>E</kbd> / <kbd>MMB</kbd> Grapple</span>
+        <span><kbd>M</kbd> World Map</span>
         <span><kbd>Esc</kbd> Pause</span>
-        <span><kbd>F11</kbd> Fullscreen</span>
       </div>
     `;
 
     this.root.appendChild(wrap);
 
+    wrap.querySelector('#btn-open-world')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onStartOpenWorld();
+    });
     wrap.querySelector('#btn-play-campaign')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onPlayCampaign();
@@ -415,6 +495,15 @@ export class UiManager {
           <div id="hud-boss-hint" class="boss-hint">Use arena Jump Pads to slam the exposed amber Top Core!</div>
         </div>
 
+        <div id="hud-ow-wrap" class="hud-pill ow-compass-pill tabular hidden">
+          <div class="ow-compass-row">
+            <span id="hud-ow-heading" style="color:var(--cyan)">N · 0°</span>
+            <span style="opacity:0.35">|</span>
+            <span id="hud-ow-relics" style="color:var(--amber)">◆ 0/5 RELICS</span>
+          </div>
+          <div id="hud-ow-challenge" class="ow-challenge-bar hidden">TRIAL ACTIVE</div>
+        </div>
+
         <div id="hud-endless-wrap" class="hud-pill endless-banner tabular hidden">
           <div>
             <div class="hud-stat-label">Distance</div>
@@ -428,7 +517,7 @@ export class UiManager {
 
         <div class="hud-right-group">
           <div class="hud-pill hud-stat tabular">
-            <div class="hud-stat-label">Run Time</div>
+            <div id="hud-timer-label" class="hud-stat-label">Run Time</div>
             <div id="hud-timer-val" class="hud-stat-val">00:00.00</div>
           </div>
           <div class="hud-pill hud-stat tabular">
@@ -436,6 +525,11 @@ export class UiManager {
             <div id="hud-shards-val" class="hud-stat-val">0 / 0</div>
           </div>
         </div>
+      </div>
+
+      <div id="hud-grapple-reticle" class="grapple-reticle hidden">
+        <div class="grapple-reticle-ring"></div>
+        <div class="grapple-reticle-label">[E] GRAPPLE</div>
       </div>
 
       <button id="hud-pointer-prompt" class="pointer-prompt">
@@ -448,12 +542,12 @@ export class UiManager {
           <div class="jump-pips">
             <div id="hud-movement-pip" class="pip-badge hidden">SLIDING</div>
             <div id="hud-double-jump" class="pip-badge">DOUBLE JUMP</div>
-            <div class="pip-badge" style="color:var(--text-secondary);border-color:rgba(92,168,255,0.2)">[C/CTRL] SLIDE · [R] RESPAWN · [ESC] PAUSE</div>
+            <div id="hud-controls-hint" class="pip-badge" style="color:var(--text-secondary);border-color:rgba(92,168,255,0.2)">[C/CTRL] SLIDE · [R] RESPAWN · [ESC] PAUSE</div>
           </div>
           <div class="dash-ring-box" aria-label="Air Dash Cooldown">
             <svg width="68" height="68" viewBox="0 0 68 68">
               <circle cx="34" cy="34" r="28" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="5"></circle>
-              <circle id="hud-dash-circle" cx="34" cy="34" r="28" fill="none" stroke="#38b6ff" stroke-width="5" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0"></circle>
+              <circle id="hud-dash-circle" cx="34" cy="34" r="28" fill="none" stroke="#2fe6c8" stroke-width="5" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0"></circle>
             </svg>
             <div id="hud-dash-label" class="dash-ring-label">DASH</div>
           </div>
@@ -472,6 +566,7 @@ export class UiManager {
       stageTitle: wrap.querySelector('#hud-stage-title') as HTMLElement,
       checkpointMeta: wrap.querySelector('#hud-checkpoint-meta') as HTMLElement,
       fpsMeta: wrap.querySelector('#hud-fps-meta') as HTMLElement,
+      timerLabel: wrap.querySelector('#hud-timer-label') as HTMLElement,
       timerVal: wrap.querySelector('#hud-timer-val') as HTMLElement,
       shardsVal: wrap.querySelector('#hud-shards-val') as HTMLElement,
       bossWrap: wrap.querySelector('#hud-boss-wrap') as HTMLElement,
@@ -481,11 +576,17 @@ export class UiManager {
       endlessDist: wrap.querySelector('#hud-endless-dist') as HTMLElement,
       endlessBest: wrap.querySelector('#hud-endless-best') as HTMLElement,
       endlessCombo: wrap.querySelector('#hud-endless-combo') as HTMLElement,
+      owWrap: wrap.querySelector('#hud-ow-wrap') as HTMLElement,
+      owHeading: wrap.querySelector('#hud-ow-heading') as HTMLElement,
+      owRelics: wrap.querySelector('#hud-ow-relics') as HTMLElement,
+      owChallenge: wrap.querySelector('#hud-ow-challenge') as HTMLElement,
+      grappleReticle: wrap.querySelector('#hud-grapple-reticle') as HTMLElement,
       toast: wrap.querySelector('#hud-toast') as HTMLElement,
       dashCircle: wrap.querySelector('#hud-dash-circle') as unknown as SVGCircleElement,
       dashLabel: wrap.querySelector('#hud-dash-label') as HTMLElement,
       doubleJumpPip: wrap.querySelector('#hud-double-jump') as HTMLElement,
       movementPip: wrap.querySelector('#hud-movement-pip') as HTMLElement,
+      controlsHintPip: wrap.querySelector('#hud-controls-hint') as HTMLElement,
       pointerPrompt,
     };
   }
@@ -503,7 +604,11 @@ export class UiManager {
         </div>
         <div class="menu-stack">
           <button id="btn-resume" class="btn btn-primary"><span>Resume Gameplay</span><span>Esc</span></button>
-          <button id="btn-restart" class="btn"><span>Restart Stage</span><span>↺</span></button>
+          ${
+            this.isOpenWorldMode
+              ? `<button id="btn-pause-map" class="btn"><span>Open World Map & Fast Travel</span><span>M</span></button>`
+              : `<button id="btn-restart" class="btn"><span>Restart Stage</span><span>↺</span></button>`
+          }
           <button id="btn-pause-settings" class="btn"><span>Settings</span><span>Display · Audio</span></button>
           <button id="btn-return-title" class="btn"><span>Return to Title</span><span>⌂</span></button>
           <button id="btn-pause-quit" class="btn btn-danger"><span>Quit to Desktop</span><span>Exit</span></button>
@@ -515,6 +620,10 @@ export class UiManager {
     wrap.querySelector('#btn-resume')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onResume();
+    });
+    wrap.querySelector('#btn-pause-map')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onToggleWorldMap();
     });
     wrap.querySelector('#btn-restart')?.addEventListener('click', () => {
       this.callbacks.onUiClick();

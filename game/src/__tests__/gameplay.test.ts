@@ -19,6 +19,9 @@ import {
   EndlessCourseGenerator,
 } from '../levels/EndlessGenerator';
 import { SaveManager } from '../save/SaveManager';
+import { SpatialGrid } from '../openworld/SpatialGrid';
+import { buildSkyArchipelago } from '../openworld/ArchipelagoBuilder';
+import { TraversalSystems } from '../openworld/TraversalSystems';
 
 function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
   return {
@@ -429,3 +432,89 @@ describe('Stage 4 Endless Mode Unlock, Physics Verification & Persistence', () =
     expect(PLAYER_PHYSICS.jumpBufferTime).toBeCloseTo(0.12, 2);
   });
 });
+
+describe('Open World — Sky Archipelago Architecture & Traversal', () => {
+  it('indexes colliders in 32-unit SpatialGrid cells and queries only nearby geometry', () => {
+    const grid = new SpatialGrid(32);
+    const hub = createBoxCollider('hub', 0, 0, 0, 20, 2, 20);
+    const east = createBoxCollider('east', 350, 0, 0, 20, 2, 20);
+    const north = createBoxCollider('north', 0, 0, -350, 20, 2, 20);
+    grid.insertAll([hub, east, north]);
+
+    const nearHub = grid.queryArea(0, 0, 24);
+    expect(nearHub).toContain(hub);
+    expect(nearHub).not.toContain(east);
+    expect(nearHub).not.toContain(north);
+
+    // Moving collider updates cell index cleanly
+    east.minX = -5;
+    east.maxX = 5;
+    grid.update(east);
+    expect(grid.queryArea(0, 0, 24)).toContain(east);
+  });
+
+  it('builds all 5 interconnected Archipelago zones, beacons, relics, rails, and World Sentinel', () => {
+    const palette = new LevelMaterialPalette();
+    const arch = buildSkyArchipelago(palette);
+
+    expect(arch.regions.map((r) => r.id)).toEqual(['hub', 'east', 'north', 'west', 'south']);
+    expect(arch.challenges.beacons.length).toBe(5);
+    expect(arch.challenges.beacons.find((b) => b.id === 'hub')?.unlocked).toBe(true);
+    expect(arch.challenges.relics.length).toBe(5);
+    expect(arch.challenges.shrine).not.toBeNull();
+    expect(arch.traversal.boostRails.length).toBeGreaterThanOrEqual(8);
+    expect(arch.traversal.thermals.length).toBeGreaterThanOrEqual(8);
+    expect(arch.traversal.grappleAnchors.length).toBeGreaterThanOrEqual(4);
+    expect(arch.challenges.drones.length).toBeGreaterThanOrEqual(2);
+    expect(arch.challenges.timedChallenges.length).toBe(3);
+    expect(arch.grid.getTotalIndexed()).toBe(arch.level.colliders.length);
+  });
+
+  it('supports Energy Glider, Thermal Updrafts, Boost Rails, and Aerial Grapple Anchors', () => {
+    const trav = new TraversalSystems();
+    const player = new PlayerController();
+    player.setSpawn(0, 30, 0);
+    player.respawn();
+    player.state.vy = -12;
+
+    // 1. Energy Glider activates when holding Space mid-air and limits sink speed
+    for (let i = 0; i < 30; i++) {
+      trav.update(player, emptyInput({ jumpHeld: true, moveZ: 1 }), 0, null, i / 60, 1 / 60);
+    }
+    expect(trav.gliding).toBe(true);
+    expect(player.state.vy).toBeGreaterThan(-4.0);
+
+    // 2. Thermal Updraft lifts a gliding player strongly upward
+    trav.addThermal('th1', 0, 0, 80, 0, 10, 52);
+    player.state.x = 0;
+    player.state.z = 0;
+    player.state.y = 20;
+    player.state.vy = -2;
+    const thRes = trav.update(player, emptyInput({ jumpHeld: true }), 0, null, 1.0, 1 / 60);
+    expect(thRes.inThermal).toBe(true);
+    expect(player.state.vy).toBeGreaterThan(-2);
+
+    // 3. Aerial Grapple Anchor locks on within range and slingshots player
+    trav.addGrappleAnchor('gr1', 0, 34, -18);
+    const grRes = trav.update(player, emptyInput({ grapplePressed: true }), 0, null, 1.1, 1 / 60);
+    expect(grRes.grappleJustFired).toBe(true);
+    expect(grRes.activeGrappleTarget).not.toBeNull();
+    expect(player.state.vz).toBeLessThan(-10);
+
+    // 4. Boost Gate Launch Rail engages on entry and propels player smoothly along spline
+    trav.reset();
+    trav.addBoostRail('r1', 'Test Rail', [
+      [50, 10, 0],
+      [90, 22, 0],
+      [130, 10, 0],
+    ]);
+    player.state.x = 50;
+    player.state.y = 9.2;
+    player.state.z = 0;
+    const railRes = trav.update(player, emptyInput(), 0, null, 2.0, 1 / 60);
+    expect(railRes.railJustEntered).toBe(true);
+    expect(railRes.onLaunchRail).toBe(true);
+    expect(player.state.vx).toBeGreaterThan(30);
+  });
+});
+

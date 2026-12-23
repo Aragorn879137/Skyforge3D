@@ -42,12 +42,21 @@ export interface EndlessRunRecord {
   date: string;
 }
 
+export interface OpenWorldSaveData {
+  unlockedBeacons: string[];
+  collectedRelics: string[];
+  collectedShards: string[];
+  completedChallenges: string[];
+  worldSentinelDefeated: boolean;
+}
+
 export interface SaveData {
   version: number;
   campaignCleared: boolean;
   endlessUnlocked: boolean;
   stages: Record<'1' | '2' | '3', StageRecord>;
   endlessLeaderboard: EndlessRunRecord[];
+  openWorld: OpenWorldSaveData;
   settings: GameSettings;
 }
 
@@ -81,6 +90,25 @@ export interface BossHudState {
   hint: string;
 }
 
+export interface OpenWorldHudState {
+  active: boolean;
+  regionName: string;
+  relicsCollected: number;
+  totalRelics: number;
+  beaconsUnlocked: number;
+  totalBeacons: number;
+  gliding: boolean;
+  inThermal: boolean;
+  onLaunchRail: boolean;
+  challengeActive: boolean;
+  challengeName: string;
+  challengeProgress: string;
+  challengeTimeLeft: number;
+  grappleTarget: { visible: boolean; screenX: number; screenY: number } | null;
+  playerYaw: number;
+  compassMarkers: Array<{ label: string; angle: number; color: string }>;
+}
+
 export interface HudSnapshot {
   stageId: StageId;
   stageName: string;
@@ -104,6 +132,7 @@ export interface HudSnapshot {
     combo: number;
     comboTimer: number;
   };
+  openWorld?: OpenWorldHudState;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -120,6 +149,16 @@ export const DEFAULT_SETTINGS: GameSettings = {
   unlockEndlessOverride: false,
 };
 
+export function createDefaultOpenWorldSave(): OpenWorldSaveData {
+  return {
+    unlockedBeacons: ['hub'],
+    collectedRelics: [],
+    collectedShards: [],
+    completedChallenges: [],
+    worldSentinelDefeated: false,
+  };
+}
+
 export function createDefaultSaveData(): SaveData {
   return {
     version: 1,
@@ -131,6 +170,7 @@ export function createDefaultSaveData(): SaveData {
       '3': { cleared: false, bestTime: null, bestShards: 0, totalShards: 0, bestRank: null },
     },
     endlessLeaderboard: [],
+    openWorld: createDefaultOpenWorldSave(),
     settings: { ...DEFAULT_SETTINGS },
   };
 }

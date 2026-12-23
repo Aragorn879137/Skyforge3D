@@ -21,6 +21,16 @@ export class PlayerMesh {
   private readonly rightLeg = new THREE.Group();
   private readonly scarfTail: THREE.Mesh;
 
+  // Energy Glider wings (unfold when gliding in Open World)
+  private readonly gliderGroup = new THREE.Group();
+  private readonly leftWing: THREE.Mesh;
+  private readonly rightWing: THREE.Mesh;
+  private gliderOpenFactor = 0;
+
+  // Grapple energy tether beam (in world space)
+  private readonly grappleBeam: THREE.Mesh;
+  private readonly grappleBeamMat: THREE.MeshBasicMaterial;
+
   // Projected landing shadow ring
   private readonly shadowGroup = new THREE.Group();
   private readonly shadowOuterRing: THREE.Mesh;
@@ -134,6 +144,36 @@ export class PlayerMesh {
     this.scarfTail.rotation.x = 0.42;
     this.torso.add(this.scarfTail);
 
+    // Glowing Cyan Energy Glider Wings attached to back
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 0);
+    wingShape.lineTo(1.75, 0.35);
+    wingShape.lineTo(1.45, -0.42);
+    wingShape.lineTo(0.25, -0.28);
+    wingShape.closePath();
+    const wingGeo = new THREE.ShapeGeometry(wingShape);
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: 0x38f0ff,
+      transparent: true,
+      opacity: 0.74,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.rightWing = new THREE.Mesh(wingGeo, wingMat);
+    this.rightWing.position.set(0.14, 0, 0);
+    this.rightWing.rotation.x = Math.PI / 2;
+
+    this.leftWing = new THREE.Mesh(wingGeo, wingMat);
+    this.leftWing.position.set(-0.14, 0, 0);
+    this.leftWing.scale.x = -1;
+    this.leftWing.rotation.x = Math.PI / 2;
+
+    this.gliderGroup.position.set(0, 0.52, -0.24);
+    this.gliderGroup.add(this.leftWing, this.rightWing);
+    this.gliderGroup.visible = false;
+    this.torso.add(this.gliderGroup);
+
     // Arms (pivoted at shoulders)
     const buildArm = (xOffset: number): THREE.Group => {
       const arm = new THREE.Group();
@@ -171,6 +211,21 @@ export class PlayerMesh {
     this.torso.add(this.head);
     this.rig.add(this.torso);
     this.root.add(this.rig);
+
+    // Grapple energy tether beam (unit height cylinder oriented between player and anchor)
+    this.grappleBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x38f0ff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.grappleBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, 1, 8),
+      this.grappleBeamMat,
+    );
+    this.grappleBeam.visible = false;
+    this.worldGroup.add(this.grappleBeam);
 
     // Projected Landing Shadow Ring
     this.shadowRingMat = new THREE.MeshBasicMaterial({
@@ -256,6 +311,8 @@ export class PlayerMesh {
     sliding?: boolean;
     wallRunning?: boolean;
     wallRunSide?: -1 | 0 | 1;
+    gliding?: boolean;
+    grappleTarget?: { x: number; y: number; z: number } | null;
     shadowHit: RaycastHit | null;
     elapsed: number;
     dt: number;
@@ -272,6 +329,8 @@ export class PlayerMesh {
       sliding = false,
       wallRunning = false,
       wallRunSide = 0,
+      gliding = false,
+      grappleTarget = null,
       shadowHit,
       elapsed,
       dt,
@@ -301,17 +360,19 @@ export class PlayerMesh {
     this.scaleZ += (1 - this.scaleZ) * spring;
     this.rig.scale.set(this.scaleX, this.scaleY, this.scaleZ);
 
-    // Dynamic run tilt, slide recline, wall-run banking, & double-jump front flip
+    // Dynamic run tilt, slide recline, glider pitch, wall-run banking, & double-jump flip
     const targetForwardTilt = sliding
       ? -0.68
-      : dashing
-        ? 0.55
-        : wallRunning
-          ? 0.28
-          : Math.min(0.24, hSpeed * 0.02);
+      : gliding
+        ? 0.42
+        : dashing
+          ? 0.55
+          : wallRunning
+            ? 0.28
+            : Math.min(0.24, hSpeed * 0.02);
     this.tiltForward += (targetForwardTilt - this.tiltForward) * (1 - Math.exp(-14 * dt));
 
-    const targetRigRoll = wallRunning ? wallRunSide * -0.58 : 0;
+    const targetRigRoll = wallRunning ? wallRunSide * -0.58 : gliding ? this.tiltSide * 0.7 : 0;
     this.rig.rotation.z += (targetRigRoll - this.rig.rotation.z) * (1 - Math.exp(-14 * dt));
 
     if (this.flipAngle > 0.01) {
@@ -321,9 +382,42 @@ export class PlayerMesh {
     this.torso.rotation.x = this.tiltForward + this.flipAngle;
     this.torso.rotation.z = wallRunning ? 0 : this.tiltSide;
 
+    // Energy Glider Wing smooth deployment
+    const targetGlider = gliding ? 1 : 0;
+    this.gliderOpenFactor += (targetGlider - this.gliderOpenFactor) * (1 - Math.exp(-14 * dt));
+    if (this.gliderOpenFactor > 0.02) {
+      this.gliderGroup.visible = true;
+      const flutter = Math.sin(elapsed * 14) * 0.05;
+      this.gliderGroup.scale.set(this.gliderOpenFactor, this.gliderOpenFactor, this.gliderOpenFactor);
+      this.leftWing.rotation.z = -0.15 + flutter;
+      this.rightWing.rotation.z = 0.15 - flutter;
+    } else {
+      this.gliderGroup.visible = false;
+    }
+
+    // Grapple tether beam from player to anchor
+    if (grappleTarget) {
+      const start = new THREE.Vector3(x, y + 1.2, z);
+      const end = new THREE.Vector3(grappleTarget.x, grappleTarget.y, grappleTarget.z);
+      const diff = new THREE.Vector3().subVectors(end, start);
+      const len = Math.max(0.1, diff.length());
+      this.grappleBeam.visible = true;
+      this.grappleBeam.position.copy(start).addScaledVector(diff, 0.5);
+      this.grappleBeam.scale.set(1, len, 1);
+      this.grappleBeam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.normalize());
+    } else {
+      this.grappleBeam.visible = false;
+    }
+
     // Limb articulation
-    if (sliding) {
-      // Sleek low power-slide pose
+    if (gliding) {
+      this.rig.position.y += (0.12 - this.rig.position.y) * (1 - Math.exp(-12 * dt));
+      this.leftArm.rotation.x = -2.2;
+      this.rightArm.rotation.x = -2.2;
+      this.leftLeg.rotation.x = 0.25;
+      this.rightLeg.rotation.x = 0.35;
+      this.scarfTail.rotation.x = 1.4 + Math.sin(elapsed * 20) * 0.14;
+    } else if (sliding) {
       this.rig.position.y += (-0.42 - this.rig.position.y) * (1 - Math.exp(-18 * dt));
       this.leftLeg.rotation.x = -1.25;
       this.rightLeg.rotation.x = 0.72;
@@ -338,7 +432,6 @@ export class PlayerMesh {
       this.rightLeg.rotation.x = -0.35;
       this.scarfTail.rotation.x = 1.25 + Math.sin(elapsed * 32) * 0.14;
     } else if (wallRunning) {
-      // Rapid angled stride along the wall
       this.runCycle += dt * 19.5;
       const swing = Math.sin(this.runCycle) * 1.05;
       this.leftLeg.rotation.x = swing;
@@ -367,7 +460,6 @@ export class PlayerMesh {
         this.scarfTail.rotation.x = 0.35 + Math.sin(elapsed * 3.5) * 0.08;
       }
     } else {
-      // Airborne pose
       const airPitch = Math.max(-0.7, Math.min(0.7, -vy * 0.045));
       this.leftLeg.rotation.x = 0.45 + airPitch * 0.5;
       this.rightLeg.rotation.x = -0.3 + airPitch * 0.4;
@@ -381,9 +473,9 @@ export class PlayerMesh {
     if (this.flashTimer > 0) {
       this.flashTimer = Math.max(0, this.flashTimer - dt);
       const blink = Math.floor(this.flashTimer * 24) % 2 === 0;
-      this.visorMat.emissive.setHex(blink ? 0xff4b4b : 0x38b6ff);
+      this.visorMat.emissive.setHex(blink ? 0xff4b4b : 0x10c8b4);
     } else {
-      this.visorMat.emissive.setHex(0x38b6ff);
+      this.visorMat.emissive.setHex(0x10c8b4);
     }
 
     // Spawn glowing afterimages during dash, slide, or wall-run
@@ -435,6 +527,9 @@ export class PlayerMesh {
   }
 
   public clearTrails(): void {
+    this.grappleBeam.visible = false;
+    this.gliderGroup.visible = false;
+    this.gliderOpenFactor = 0;
     for (const g of this.ghosts) {
       g.mesh.visible = false;
       g.life = g.maxLife;

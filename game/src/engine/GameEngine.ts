@@ -15,6 +15,9 @@ import {
   setPortalLocked,
   updateLevelDynamics,
 } from '../levels/LevelPrimitives';
+import { OpenWorldManager } from '../openworld/OpenWorldManager';
+import { RegionId } from '../openworld/WorldChallenges';
+import { WorldMapUI } from '../openworld/WorldMapUI';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerMesh } from '../player/PlayerMesh';
 import { SaveManager } from '../save/SaveManager';
@@ -56,10 +59,12 @@ export class GameEngine {
   private readonly save: SaveManager;
   private readonly ui: UiManager;
   private readonly palette: LevelMaterialPalette;
+  private readonly worldMap: WorldMapUI;
 
   private titleShowcase: TitleShowcase;
   private activeLevel: LevelInstance | null = null;
   private endlessGen: EndlessCourseGenerator | null = null;
+  private openWorld: OpenWorldManager | null = null;
   private boss: AegisSentinel | null = null;
 
   private currentStageId: StageId = 1;
@@ -107,11 +112,31 @@ export class GameEngine {
     this.titleShowcase = buildTitleShowcase(this.palette);
     this.renderer.scene.add(this.titleShowcase.group);
 
+    this.worldMap = new WorldMapUI({
+      onFastTravel: (beaconId: RegionId) => {
+        if (this.openWorld) {
+          this.openWorld.fastTravelToBeacon(
+            beaconId,
+            this.player,
+            this.cameraRig,
+            this.playerMesh,
+            (msg, dur) => this.showToast(msg, dur),
+          );
+        }
+        this.resumeGameplay();
+      },
+      onClose: () => {
+        this.resumeGameplay();
+      },
+    });
+
     this.ui = new UiManager(uiRoot, this.save.getData(), {
       onPlayCampaign: () => this.startCampaign(),
+      onStartOpenWorld: () => this.loadOpenWorld(),
       onStartStage: (id) => this.loadStage(id),
       onResume: () => this.resumeGameplay(),
       onRestartStage: () => this.loadStage(this.currentStageId),
+      onToggleWorldMap: () => this.toggleWorldMap(),
       onReturnToTitle: () => this.enterTitleScreen(),
       onQuitToDesktop: () => this.save.quitToDesktop(),
       onSettingsChanged: (partial) => this.applySettings(partial),
@@ -146,7 +171,7 @@ export class GameEngine {
     // Apply initial saved settings
     this.applySettings(this.save.getSettings(), false);
 
-    // Browser/preview F11 / Alt+Enter fullscreen shortcut fallback (native launcher also handles it)
+    // Browser/preview F11 / Alt+Enter fullscreen shortcut fallback
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F11' || (e.altKey && e.code === 'Enter')) {
         if (!this.save.hasNativeHost()) {
@@ -184,6 +209,7 @@ export class GameEngine {
   }
 
   private clearActiveStage(): void {
+    this.worldMap.close();
     if (this.activeLevel) {
       this.renderer.scene.remove(this.activeLevel.group);
       this.activeLevel = null;
@@ -193,6 +219,8 @@ export class GameEngine {
       this.boss = null;
     }
     this.endlessGen = null;
+    this.openWorld = null;
+    this.ui.setOpenWorldMode(false);
     this.particles.clear();
     this.playerMesh.clearTrails();
     this.audio.setBossIntensity(0);
@@ -207,6 +235,61 @@ export class GameEngine {
     this.input.releasePointerLock();
     this.ui.syncSaveData(this.save.getData());
     this.ui.setScreen('title');
+  }
+
+  public loadOpenWorld(): void {
+    this.audio.unlock();
+    this.clearActiveStage();
+    this.titleShowcase.group.visible = false;
+
+    this.openWorld = new OpenWorldManager(this.palette, this.save, this.audio, this.particles);
+    this.activeLevel = this.openWorld.world.level;
+    this.renderer.scene.add(this.activeLevel.group);
+
+    this.playerMesh.root.visible = true;
+    this.playerMesh.worldGroup.visible = true;
+    this.player.endlessBoost = false;
+    this.player.setSpawn(
+      this.activeLevel.spawn.x,
+      this.activeLevel.spawn.y,
+      this.activeLevel.spawn.z,
+    );
+    this.player.respawn();
+    this.cameraRig.reset(
+      this.activeLevel.spawn.x,
+      this.activeLevel.spawn.y,
+      this.activeLevel.spawn.z,
+      this.activeLevel.spawn.yaw,
+    );
+
+    this.runTime = 0;
+    this.retries = 0;
+    this.slowMoTimer = 0;
+    this.ui.setOpenWorldMode(true);
+    this.showToast('Sky Archipelago — Hold Space to Glide · [E] Grapple · [M] World Map', 3.6);
+
+    this.input.clearTransient();
+    this.input.setPointerLockEnabled(true);
+    this.ui.setScreen('playing');
+    this.input.requestPointerLock();
+  }
+
+  private toggleWorldMap(): void {
+    if (!this.openWorld) return;
+    if (this.worldMap.isVisible()) {
+      this.worldMap.close();
+      this.resumeGameplay();
+    } else {
+      this.input.setPointerLockEnabled(false);
+      this.input.releasePointerLock();
+      if (this.ui.getScreen() !== 'playing') {
+        this.ui.setScreen('playing');
+      }
+      this.worldMap.open(
+        this.ui.getRoot(),
+        this.openWorld.getMapSnapshot(this.player, this.cameraRig.yaw),
+      );
+    }
   }
 
   public loadStage(stageId: StageId): void {
@@ -327,6 +410,21 @@ export class GameEngine {
       return;
     }
 
+    // Handle World Map toggle (M / Tab) & Esc cleanly in Open World
+    if (this.openWorld && this.worldMap.isVisible()) {
+      if (input.mapPressed || input.pausePressed) {
+        this.toggleWorldMap();
+      }
+      this.renderer.render();
+      return;
+    }
+
+    if (this.openWorld && input.mapPressed) {
+      this.toggleWorldMap();
+      this.renderer.render();
+      return;
+    }
+
     // Handle Esc / Gamepad Start pause cleanly
     if (input.pausePressed) {
       this.pauseGameplay();
@@ -345,6 +443,107 @@ export class GameEngine {
     this.runTime += dt;
     if (this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - rawDt);
+    }
+
+    // --- Open World ("Sky Archipelago") Update Path ---
+    if (this.openWorld) {
+      if (input.respawnPressed) {
+        this.openWorld.triggerCloudDeckRespawn(this.player, this.playerMesh, (m, d) => this.showToast(m, d));
+      }
+      this.cameraRig.applyLook(input.lookDeltaX, input.lookDeltaY);
+
+      const owStep = this.openWorld.update(
+        this.player,
+        this.playerMesh,
+        this.cameraRig,
+        this.renderer.camera,
+        input,
+        this.elapsed,
+        dt,
+        {
+          onToast: (m, d) => this.showToast(m, d),
+          onSlowMo: (d) => {
+            this.slowMoTimer = d;
+          },
+        },
+      );
+
+      this.playerMesh.update({
+        x: this.player.state.x,
+        y: this.player.state.y,
+        z: this.player.state.z,
+        vx: this.player.state.vx,
+        vy: this.player.state.vy,
+        vz: this.player.state.vz,
+        grounded: this.player.state.grounded,
+        dashing: this.player.isDashing(),
+        sliding: this.player.isSliding(),
+        wallRunning: this.player.isWallRunning(),
+        wallRunSide: this.player.wallRunSide,
+        gliding: this.openWorld.isGliding(),
+        grappleTarget: this.openWorld.getActiveGrappleTarget(),
+        shadowHit: this.player.shadowHit,
+        elapsed: this.elapsed,
+        dt,
+      });
+
+      this.cameraRig.updateGameplay(
+        this.renderer.camera,
+        this.player.state.x,
+        this.player.state.y,
+        this.player.state.z,
+        owStep.nearbyColliders,
+        dt,
+        {
+          sliding: this.player.isSliding(),
+          wallRunSide: this.player.wallRunSide,
+        },
+      );
+
+      const fovKick = this.openWorld.isOnLaunchRail()
+        ? 12.0
+        : this.player.isDashing()
+          ? 9.0
+          : this.openWorld.isGliding()
+            ? 5.0
+            : this.player.state.vy > 20
+              ? 8.0
+              : this.player.isSliding()
+                ? 6.5
+                : this.player.isWallRunning()
+                  ? 5.5
+                  : 0;
+      this.renderer.setDynamicFovOffset(fovKick);
+      this.particles.update(dt);
+      this.env.update(this.elapsed, this.player.state.x, this.player.state.y, this.player.state.z);
+
+      this.ui.updateHud({
+        stageId: 1,
+        stageName: owStep.openWorldHud.regionName,
+        runTime: this.runTime,
+        shardsCollected: this.openWorld.getCollectedShardCount(),
+        totalShards: this.openWorld.world.level.shards.length,
+        dashCooldownProgress: this.player.getDashCooldownProgress(),
+        canDoubleJump: this.player.canDoubleJump,
+        sliding: this.player.isSliding(),
+        wallRunning: this.player.isWallRunning(),
+        checkpointIndex: 0,
+        checkpointBannerTimer: this.bannerTimer,
+        checkpointBannerText: this.bannerText,
+        fps: this.fpsSmoothed,
+        pointerLocked: this.input.isPointerLocked(),
+        boss: owStep.bossHud,
+        endless: {
+          active: false,
+          distance: 0,
+          bestDistance: 0,
+          combo: 0,
+          comboTimer: 0,
+        },
+        openWorld: owStep.openWorldHud,
+      });
+      this.renderer.render();
+      return;
     }
 
     // Instant respawn at last activated checkpoint (R)

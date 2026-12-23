@@ -8,6 +8,8 @@ export interface InputSnapshot {
   dashPressed: boolean;
   slidePressed: boolean;
   slideHeld: boolean;
+  grapplePressed?: boolean;
+  mapPressed?: boolean;
   respawnPressed: boolean;
   pausePressed: boolean;
 }
@@ -18,6 +20,8 @@ export class InputManager {
   private jumpQueued = false;
   private dashQueued = false;
   private slideQueued = false;
+  private grappleQueued = false;
+  private mapQueued = false;
   private respawnQueued = false;
   private pauseQueued = false;
 
@@ -33,6 +37,7 @@ export class InputManager {
   private prevGpJump = false;
   private prevGpDash = false;
   private prevGpSlide = false;
+  private prevGpMap = false;
   private prevGpPause = false;
   private prevGpRespawn = false;
 
@@ -97,6 +102,8 @@ export class InputManager {
     this.jumpQueued = false;
     this.dashQueued = false;
     this.slideQueued = false;
+    this.grappleQueued = false;
+    this.mapQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
     this.mouseDeltaX = 0;
@@ -106,7 +113,7 @@ export class InputManager {
   private bindEvents(): void {
     window.addEventListener('keydown', (e) => {
       this.onUserGestureCb?.();
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
       if (!e.repeat) {
@@ -115,6 +122,8 @@ export class InputManager {
         if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
           this.slideQueued = true;
         }
+        if (e.code === 'KeyE') this.grappleQueued = true;
+        if (e.code === 'KeyM' || e.code === 'Tab') this.mapQueued = true;
         if (e.code === 'KeyR') this.respawnQueued = true;
         if (e.code === 'Escape') this.pauseQueued = true;
       }
@@ -135,6 +144,10 @@ export class InputManager {
       if (this.pointerLockEnabled && !this.pointerLocked) {
         this.requestPointerLock();
       }
+      if (e.button === 1 && this.pointerLockEnabled) {
+        e.preventDefault();
+        this.grappleQueued = true;
+      }
       if (e.button === 2 && this.pointerLockEnabled) {
         this.dashQueued = true;
       }
@@ -146,7 +159,6 @@ export class InputManager {
 
     document.addEventListener('mousemove', (e) => {
       if (this.pointerLocked) {
-        // Clamp huge spikes that sometimes occur on pointer-lock re-entry
         const mx = Math.max(-180, Math.min(180, e.movementX));
         const my = Math.max(-180, Math.min(180, e.movementY));
         this.mouseDeltaX += mx;
@@ -159,7 +171,6 @@ export class InputManager {
       const wasLocked = this.pointerLocked;
       this.pointerLocked = nowLocked;
       this.onPointerLockChangeCb?.(nowLocked);
-      // Pressing Esc while pointer-locked exits pointer lock without always firing keydown(Escape)
       if (wasLocked && !nowLocked && this.pointerLockEnabled) {
         this.pauseQueued = true;
       }
@@ -187,12 +198,16 @@ export class InputManager {
     let slidePressed = this.slideQueued;
     let slideHeld =
       this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight');
+    let grapplePressed = this.grappleQueued;
+    let mapPressed = this.mapQueued;
     let respawnPressed = this.respawnQueued;
     let pausePressed = this.pauseQueued;
 
     this.jumpQueued = false;
     this.dashQueued = false;
     this.slideQueued = false;
+    this.grappleQueued = false;
+    this.mapQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
 
@@ -207,7 +222,7 @@ export class InputManager {
       const ly = deadzone(gp.axes[1] ?? 0);
       if (Math.hypot(lx, ly) > 0.01) {
         moveX += lx;
-        moveZ -= ly; // Stick up is -1, forward is +1
+        moveZ -= ly;
       }
 
       const rx = deadzone(gp.axes[2] ?? 0);
@@ -219,22 +234,28 @@ export class InputManager {
       const btn = (idx: number): boolean => Boolean(gp.buttons[idx]?.pressed);
       const gpJump = btn(0); // A / Cross
       const gpDash = btn(1) || btn(5) || btn(7); // B / RB / RT
-      const gpSlide = btn(2) || btn(4) || btn(6); // X / LB / LT
+      const gpSlide = btn(2) || btn(4) || btn(6); // X / LB / LT (also triggers Grapple when airborne!)
       const gpRespawn = btn(3); // Y / Triangle
+      const gpMap = btn(8); // View / Back / Select
       const gpPause = btn(9); // Start / Options
 
       if (gpJump && !this.prevGpJump) jumpPressed = true;
       if (gpJump) jumpHeld = true;
       if (gpDash && !this.prevGpDash) dashPressed = true;
-      if (gpSlide && !this.prevGpSlide) slidePressed = true;
+      if (gpSlide && !this.prevGpSlide) {
+        slidePressed = true;
+        grapplePressed = true;
+      }
       if (gpSlide) slideHeld = true;
       if (gpRespawn && !this.prevGpRespawn) respawnPressed = true;
+      if (gpMap && !this.prevGpMap) mapPressed = true;
       if (gpPause && !this.prevGpPause) pausePressed = true;
 
       this.prevGpJump = gpJump;
       this.prevGpDash = gpDash;
       this.prevGpSlide = gpSlide;
       this.prevGpRespawn = gpRespawn;
+      this.prevGpMap = gpMap;
       this.prevGpPause = gpPause;
       break;
     }
@@ -255,6 +276,8 @@ export class InputManager {
       dashPressed,
       slidePressed,
       slideHeld,
+      grapplePressed,
+      mapPressed,
       respawnPressed,
       pausePressed,
     };
