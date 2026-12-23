@@ -89,6 +89,8 @@ export interface HudSnapshot {
   totalShards: number;
   dashCooldownProgress: number; // 0..1 (1 = ready)
   canDoubleJump: boolean;
+  sliding: boolean;
+  wallRunning: boolean;
   checkpointIndex: number;
   checkpointBannerTimer: number;
   checkpointBannerText: string;

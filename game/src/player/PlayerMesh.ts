@@ -253,11 +253,29 @@ export class PlayerMesh {
     vz: number;
     grounded: boolean;
     dashing: boolean;
+    sliding?: boolean;
+    wallRunning?: boolean;
+    wallRunSide?: -1 | 0 | 1;
     shadowHit: RaycastHit | null;
     elapsed: number;
     dt: number;
   }): void {
-    const { x, y, z, vx, vy, vz, grounded, dashing, shadowHit, elapsed, dt } = params;
+    const {
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      grounded,
+      dashing,
+      sliding = false,
+      wallRunning = false,
+      wallRunSide = 0,
+      shadowHit,
+      elapsed,
+      dt,
+    } = params;
 
     this.root.position.set(x, y, z);
 
@@ -283,24 +301,52 @@ export class PlayerMesh {
     this.scaleZ += (1 - this.scaleZ) * spring;
     this.rig.scale.set(this.scaleX, this.scaleY, this.scaleZ);
 
-    // Dynamic run tilt & double-jump front flip
-    const targetForwardTilt = dashing ? 0.55 : Math.min(0.24, hSpeed * 0.02);
-    this.tiltForward += (targetForwardTilt - this.tiltForward) * (1 - Math.exp(-12 * dt));
+    // Dynamic run tilt, slide recline, wall-run banking, & double-jump front flip
+    const targetForwardTilt = sliding
+      ? -0.68
+      : dashing
+        ? 0.55
+        : wallRunning
+          ? 0.28
+          : Math.min(0.24, hSpeed * 0.02);
+    this.tiltForward += (targetForwardTilt - this.tiltForward) * (1 - Math.exp(-14 * dt));
+
+    const targetRigRoll = wallRunning ? wallRunSide * -0.58 : 0;
+    this.rig.rotation.z += (targetRigRoll - this.rig.rotation.z) * (1 - Math.exp(-14 * dt));
 
     if (this.flipAngle > 0.01) {
       this.flipAngle = Math.max(0, this.flipAngle - dt * 15.5);
     }
 
     this.torso.rotation.x = this.tiltForward + this.flipAngle;
-    this.torso.rotation.z = this.tiltSide;
+    this.torso.rotation.z = wallRunning ? 0 : this.tiltSide;
 
     // Limb articulation
-    if (dashing) {
+    if (sliding) {
+      // Sleek low power-slide pose
+      this.rig.position.y += (-0.42 - this.rig.position.y) * (1 - Math.exp(-18 * dt));
+      this.leftLeg.rotation.x = -1.25;
+      this.rightLeg.rotation.x = 0.72;
+      this.leftArm.rotation.x = 0.85;
+      this.rightArm.rotation.x = -0.65;
+      this.scarfTail.rotation.x = 1.35 + Math.sin(elapsed * 28) * 0.12;
+    } else if (dashing) {
+      this.rig.position.y += (0 - this.rig.position.y) * (1 - Math.exp(-14 * dt));
       this.leftArm.rotation.x = -1.25;
       this.rightArm.rotation.x = -1.25;
       this.leftLeg.rotation.x = -0.65;
       this.rightLeg.rotation.x = -0.35;
       this.scarfTail.rotation.x = 1.25 + Math.sin(elapsed * 32) * 0.14;
+    } else if (wallRunning) {
+      // Rapid angled stride along the wall
+      this.runCycle += dt * 19.5;
+      const swing = Math.sin(this.runCycle) * 1.05;
+      this.leftLeg.rotation.x = swing;
+      this.rightLeg.rotation.x = -swing;
+      this.leftArm.rotation.x = -swing * 0.9;
+      this.rightArm.rotation.x = swing * 0.9;
+      this.rig.position.y += (0.1 + Math.abs(Math.sin(this.runCycle)) * 0.07 - this.rig.position.y) * (1 - Math.exp(-16 * dt));
+      this.scarfTail.rotation.x = 1.15 + Math.sin(elapsed * 26) * 0.14;
     } else if (grounded) {
       if (hSpeed > 0.4) {
         this.runCycle += dt * (4.5 + hSpeed * 0.85);
@@ -327,7 +373,7 @@ export class PlayerMesh {
       this.rightLeg.rotation.x = -0.3 + airPitch * 0.4;
       this.leftArm.rotation.x = -0.85 + airPitch * 0.5;
       this.rightArm.rotation.x = -0.65 - airPitch * 0.3;
-      this.rig.position.y = 0;
+      this.rig.position.y += (0 - this.rig.position.y) * (1 - Math.exp(-12 * dt));
       this.scarfTail.rotation.x = 0.9 + Math.sin(elapsed * 22) * 0.16;
     }
 
@@ -340,18 +386,20 @@ export class PlayerMesh {
       this.visorMat.emissive.setHex(0x38b6ff);
     }
 
-    // Spawn glowing afterimages during dash
-    if (dashing) {
+    // Spawn glowing afterimages during dash, slide, or wall-run
+    if (dashing || sliding || wallRunning) {
       this.ghostTimer += dt;
-      if (this.ghostTimer >= 0.025) {
+      const interval = dashing ? 0.025 : 0.065;
+      if (this.ghostTimer >= interval) {
         this.ghostTimer = 0;
         const g = this.ghosts[this.ghostCursor];
         this.ghostCursor = (this.ghostCursor + 1) % this.ghosts.length;
         g.life = 0;
-        g.mesh.position.set(x, y + 0.9, z);
+        g.mesh.position.set(x, y + (sliding ? 0.5 : 0.9), z);
         g.mesh.rotation.y = this.facingYaw;
-        g.mesh.scale.set(1, 1, 1);
-        g.mat.opacity = 0.55;
+        g.mesh.scale.set(1, sliding ? 0.65 : 1, 1);
+        g.mat.color.setHex(sliding ? 0xffa73b : 0x38b6ff);
+        g.mat.opacity = dashing ? 0.55 : 0.32;
         g.mesh.visible = true;
       }
     }

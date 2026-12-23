@@ -401,11 +401,11 @@ export class GameEngine {
         this.player.state.x,
         this.player.state.y + 0.1,
         this.player.state.z,
-        0x38b6ff,
-        8,
-        4.2,
+        events.slideJumped ? 0xffa73b : 0x38b6ff,
+        events.slideJumped ? 14 : 8,
+        events.slideJumped ? 6.0 : 4.2,
         0.35,
-        0.7,
+        0.75,
         8,
       );
     }
@@ -432,6 +432,85 @@ export class GameEngine {
         0.4,
         0.85,
         5,
+      );
+    }
+    if (events.slideStarted) {
+      this.audio.playSlide();
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.1,
+        this.player.state.z,
+        0xffa73b,
+        10,
+        4.8,
+        0.32,
+        0.7,
+        9,
+      );
+    }
+    if (this.player.isSliding() && Math.random() < 0.65) {
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.08,
+        this.player.state.z,
+        0xffa73b,
+        2,
+        3.2,
+        0.22,
+        0.55,
+        12,
+      );
+    }
+    if (events.wallRunStarted) {
+      this.audio.playWallAttach();
+      this.particles.spawnBurst(
+        this.player.state.x - this.player.wallNormalX * 0.45,
+        this.player.state.y + 0.8,
+        this.player.state.z - this.player.wallNormalZ * 0.45,
+        0x38b6ff,
+        10,
+        4.5,
+        0.32,
+        0.7,
+        6,
+      );
+    }
+    if (this.player.isWallRunning() && Math.random() < 0.6) {
+      this.particles.spawnBurst(
+        this.player.state.x - this.player.wallNormalX * 0.42,
+        this.player.state.y + 0.45,
+        this.player.state.z - this.player.wallNormalZ * 0.42,
+        0x7be4ff,
+        2,
+        3.0,
+        0.22,
+        0.55,
+        8,
+      );
+    }
+    if (events.wallJumped) {
+      this.audio.playWallJump();
+      this.playerMesh.triggerJumpSquash(false);
+      this.particles.spawnRing(
+        this.player.state.x,
+        this.player.state.y + 0.6,
+        this.player.state.z,
+        0x38b6ff,
+        0.4,
+        2.5,
+        0.28,
+        0.4,
+      );
+      this.particles.spawnBurst(
+        this.player.state.x,
+        this.player.state.y + 0.6,
+        this.player.state.z,
+        0x7be4ff,
+        12,
+        5.8,
+        0.36,
+        0.75,
+        7,
       );
     }
     if (events.dashed) {
@@ -491,13 +570,14 @@ export class GameEngine {
       if (pad.cooldown > 0) continue;
       const distXZ = Math.hypot(this.player.state.x - pad.x, this.player.state.z - pad.z);
       const dy = this.player.state.y - pad.y;
-      if (distXZ <= pad.radius && dy >= -0.6 && dy <= 1.35) {
+      if (distXZ <= pad.radius && dy >= -0.6 && dy <= 1.45) {
         pad.cooldown = 0.32;
         this.player.applyJumpPad(pad.boostVy, pad.forwardBoost, pad.dirX, pad.dirZ);
         this.audio.playJumpPad();
         this.playerMesh.triggerJumpSquash(false);
-        this.particles.spawnRing(pad.x, pad.y + 0.35, pad.z, 0x38b6ff, 0.8, 3.8, 0.38, 3.2);
-        this.particles.spawnBurst(pad.x, pad.y + 0.4, pad.z, 0x38b6ff, 16, 7.2, 0.48, 0.9, 4);
+        this.particles.spawnRing(pad.x, pad.y + 0.35, pad.z, 0x38b6ff, 0.85, 4.6, 0.44, 4.8);
+        this.particles.spawnRing(pad.x, pad.y + 0.9, pad.z, 0x8ae6ff, 0.65, 3.6, 0.38, 6.2);
+        this.particles.spawnBurst(pad.x, pad.y + 0.5, pad.z, 0x38b6ff, 22, 9.2, 0.56, 1.05, 4);
       }
     }
 
@@ -563,7 +643,6 @@ export class GameEngine {
 
       if (bossRes.hitCore) {
         const core = this.boss.getCoreWorldPosition();
-        // Bounce player cleanly upward and slightly away from core
         const outX = this.player.state.x - core.x;
         const outZ = this.player.state.z - core.z;
         const outLen = Math.max(0.1, Math.hypot(outX, outZ));
@@ -644,6 +723,9 @@ export class GameEngine {
       vz: this.player.state.vz,
       grounded: this.player.state.grounded,
       dashing: this.player.isDashing(),
+      sliding: this.player.isSliding(),
+      wallRunning: this.player.isWallRunning(),
+      wallRunSide: this.player.wallRunSide,
       shadowHit: this.player.shadowHit,
       elapsed: this.elapsed,
       dt,
@@ -656,9 +738,21 @@ export class GameEngine {
       this.player.state.z,
       this.activeLevel.colliders,
       dt,
+      {
+        sliding: this.player.isSliding(),
+        wallRunSide: this.player.wallRunSide,
+      },
     );
 
-    const fovKick = this.player.isDashing() ? 8.5 : this.player.state.vy > 18 ? 5.0 : 0;
+    const fovKick = this.player.isDashing()
+      ? 9.0
+      : this.player.state.vy > 20
+        ? 8.0
+        : this.player.isSliding()
+          ? 6.5
+          : this.player.isWallRunning()
+            ? 5.5
+            : 0;
     this.renderer.setDynamicFovOffset(fovKick);
     this.particles.update(dt);
     this.env.update(this.elapsed, this.player.state.x, this.player.state.y, this.player.state.z);
@@ -671,6 +765,8 @@ export class GameEngine {
       totalShards: this.activeLevel.shards.length,
       dashCooldownProgress: this.player.getDashCooldownProgress(),
       canDoubleJump: this.player.canDoubleJump,
+      sliding: this.player.isSliding(),
+      wallRunning: this.player.isWallRunning(),
       checkpointIndex: this.checkpointIndex,
       checkpointBannerTimer: this.bannerTimer,
       checkpointBannerText: this.bannerText,

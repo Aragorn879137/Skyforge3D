@@ -61,6 +61,7 @@ export class UiManager {
     dashCircle: SVGCircleElement;
     dashLabel: HTMLElement;
     doubleJumpPip: HTMLElement;
+    movementPip: HTMLElement;
     pointerPrompt: HTMLElement;
   } | null = null;
 
@@ -164,6 +165,19 @@ export class UiManager {
     h.dashLabel.textContent = snap.dashCooldownProgress >= 0.999 ? 'DASH' : 'WAIT';
 
     h.doubleJumpPip.classList.toggle('spent', !snap.canDoubleJump);
+    if (snap.wallRunning) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = 'WALL RUN · SPACE TO WALL-JUMP';
+      h.movementPip.style.color = '#38b6ff';
+      h.movementPip.style.borderColor = 'rgba(56, 182, 255, 0.7)';
+    } else if (snap.sliding) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = 'SLIDING · SPACE FOR BOOST JUMP';
+      h.movementPip.style.color = '#ffa73b';
+      h.movementPip.style.borderColor = 'rgba(255, 167, 59, 0.7)';
+    } else {
+      h.movementPip.classList.add('hidden');
+    }
     h.pointerPrompt.classList.toggle('hidden', snap.pointerLocked);
   }
 
@@ -237,8 +251,8 @@ export class UiManager {
       </main>
       <div class="controls-footer">
         <span><kbd>WASD</kbd> Move</span>
-        <span><kbd>Mouse</kbd> Orbit</span>
-        <span><kbd>Space</kbd> Jump / Double Jump</span>
+        <span><kbd>Space</kbd> Jump / Double Jump / Wall Jump</span>
+        <span><kbd>C</kbd> / <kbd>Ctrl</kbd> Slide</span>
         <span><kbd>Shift</kbd> / <kbd>RMB</kbd> Air Dash</span>
         <span><kbd>R</kbd> Checkpoint</span>
         <span><kbd>Esc</kbd> Pause</span>
@@ -432,8 +446,9 @@ export class UiManager {
         <div id="hud-toast" class="hud-toast hidden">Checkpoint Reached</div>
         <div class="ability-cluster">
           <div class="jump-pips">
+            <div id="hud-movement-pip" class="pip-badge hidden">SLIDING</div>
             <div id="hud-double-jump" class="pip-badge">DOUBLE JUMP</div>
-            <div class="pip-badge" style="color:var(--text-secondary);border-color:rgba(92,168,255,0.2)">[R] RESPAWN · [ESC] PAUSE</div>
+            <div class="pip-badge" style="color:var(--text-secondary);border-color:rgba(92,168,255,0.2)">[C/CTRL] SLIDE · [R] RESPAWN · [ESC] PAUSE</div>
           </div>
           <div class="dash-ring-box" aria-label="Air Dash Cooldown">
             <svg width="68" height="68" viewBox="0 0 68 68">
@@ -470,6 +485,7 @@ export class UiManager {
       dashCircle: wrap.querySelector('#hud-dash-circle') as unknown as SVGCircleElement,
       dashLabel: wrap.querySelector('#hud-dash-label') as HTMLElement,
       doubleJumpPip: wrap.querySelector('#hud-double-jump') as HTMLElement,
+      movementPip: wrap.querySelector('#hud-movement-pip') as HTMLElement,
       pointerPrompt,
     };
   }
@@ -633,8 +649,8 @@ export class UiManager {
 
           <div class="setting-row">
             <div class="setting-label">
-              <strong>Gamepad Controls (Auto-Detected)</strong>
-              <span>Left Stick Move · Right Stick Orbit · A/Cross Jump · B/RB/RT Air Dash · Start Pause</span>
+              <strong>Movement & Gamepad Controls (Auto-Detected)</strong>
+              <span>Slide: C / Ctrl (Gamepad X / LB) · Wall Run: Jump alongside glowing walls & press Space to Wall-Jump · Dash: Shift / RMB (B / RB)</span>
             </div>
           </div>
         </div>

@@ -480,6 +480,45 @@ export function addCrumbleHexTile(
   return tile;
 }
 
+export function addWallRunPanel(
+  level: LevelInstance,
+  palette: LevelMaterialPalette,
+  id: string,
+  cx: number,
+  cy: number,
+  cz: number,
+  w: number,
+  h: number,
+  d: number,
+  accent: 'cyan' | 'amber' = 'cyan',
+): PlatformCollider {
+  const g = new THREE.Group();
+
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), palette.slate);
+  panel.castShadow = true;
+  panel.receiveShadow = true;
+  g.add(panel);
+
+  const rimMat = accent === 'amber' ? palette.amberRim : palette.cyanRim;
+  // Glowing top and bottom horizontal rails
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.18, d + 0.14), rimMat);
+  topRail.position.y = h * 0.5 - 0.12;
+  const botRail = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.18, d + 0.14), rimMat);
+  botRail.position.y = -h * 0.5 + 0.12;
+  g.add(topRail, botRail);
+
+  // Horizontal kinetic run-line stripe across the center of both faces
+  const midStripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.22, d + 0.16), palette.sapphireRim);
+  g.add(midStripe);
+
+  g.position.set(cx, cy, cz);
+  level.group.add(g);
+
+  const collider = createBoxCollider(id, cx, cy, cz, w, h, d, 'wall');
+  level.colliders.push(collider);
+  return collider;
+}
+
 export function addJumpPad(
   level: LevelInstance,
   palette: LevelMaterialPalette,
@@ -487,24 +526,24 @@ export function addJumpPad(
   x: number,
   y: number,
   z: number,
-  boostVy = 24.5,
+  boostVy = 33.0,
   forwardBoost = 0,
   dirX = 0,
   dirZ = -1,
 ): JumpPadEntity {
   const g = new THREE.Group();
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.75, 0.28, 6), palette.slateDark);
-  base.position.y = 0.14;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 0.3, 6), palette.slateDark);
+  base.position.y = 0.15;
   g.add(base);
 
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.16, 6), palette.cyanRim);
-  core.position.y = 0.24;
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.18, 6), palette.cyanRim);
+  core.position.y = 0.26;
   g.add(core);
 
-  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.08, 8, 24), palette.cyanRim);
+  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.09, 8, 24), palette.cyanRim);
   ringMesh.rotation.x = Math.PI / 2;
-  ringMesh.position.y = 0.55;
+  ringMesh.position.y = 0.65;
   g.add(ringMesh);
 
   g.position.set(x, y, z);
@@ -517,7 +556,7 @@ export function addJumpPad(
     x,
     y,
     z,
-    radius: 1.65,
+    radius: 1.75,
     boostVy,
     forwardBoost,
     dirX,
@@ -792,9 +831,9 @@ export function updateLevelDynamics(
   for (let i = 0; i < level.jumpPads.length; i++) {
     const pad = level.jumpPads[i];
     if (pad.cooldown > 0) pad.cooldown = Math.max(0, pad.cooldown - dt);
-    const pulse = (elapsed * 1.8 + i * 0.5) % 1;
-    pad.ringMesh.position.y = 0.35 + pulse * 0.85;
-    pad.ringMesh.scale.setScalar(1 - pulse * 0.25);
+    const pulse = (elapsed * 2.1 + i * 0.5) % 1;
+    pad.ringMesh.position.y = 0.35 + pulse * 1.55;
+    pad.ringMesh.scale.setScalar(1 - pulse * 0.28);
   }
 
   // 4. Animate shards

@@ -52,7 +52,8 @@ Save files in `%AppData%\Skyforge3D\save.json` are preserved by default during u
 | :--- | :--- | :--- |
 | Move (Camera-Relative) | `W A S D` / `Arrow Keys` | Left Stick |
 | 360° Orbit Camera | Mouse (Pointer Lock) | Right Stick |
-| Jump / Mid-Air Double Jump | `Space` | `A` / Cross |
+| Jump / Mid-Air Double Jump / Wall Jump | `Space` | `A` / Cross |
+| Power Slide / Slide-Jump Boost | `C` or `Ctrl` | `X` / `LB` / `LT` |
 | Directional Air Dash | `Shift` / Right-Click | `B` / `RB` / `RT` |
 | Instant Checkpoint Respawn | `R` | `Y` / Triangle |
 | Pause / Release Pointer Lock | `Esc` | `Start` / Options |

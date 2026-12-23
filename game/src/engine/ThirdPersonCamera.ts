@@ -13,11 +13,13 @@ export class ThirdPersonCamera {
 
   private shakeTime = 0;
   private shakeIntensity = 0;
+  private currentRoll = 0;
 
   public reset(targetX: number, targetY: number, targetZ: number, yaw = 0): void {
     this.yaw = yaw;
     this.pitch = 0.26;
     this.currentDistance = this.idealDistance;
+    this.currentRoll = 0;
     this.focusPos.set(targetX, targetY + 1.6, targetZ);
     this.initialized = true;
   }
@@ -39,9 +41,11 @@ export class ThirdPersonCamera {
     targetZ: number,
     platforms: PlatformCollider[],
     dt: number,
+    opts?: { sliding?: boolean; wallRunSide?: -1 | 0 | 1 },
   ): void {
+    const focusHeight = opts?.sliding ? 1.05 : 1.65;
     const desiredFocusX = targetX;
-    const desiredFocusY = targetY + 1.65;
+    const desiredFocusY = targetY + focusHeight;
     const desiredFocusZ = targetZ;
 
     if (!this.initialized) {
@@ -78,11 +82,9 @@ export class ThirdPersonCamera {
     const safeDist = Math.max(2.1, this.idealDistance * hitT - 0.15);
 
     if (safeDist < this.currentDistance) {
-      // Pull in rapidly to avoid clipping
       const pullRate = 1 - Math.exp(-26 * dt);
       this.currentDistance += (safeDist - this.currentDistance) * pullRate;
     } else {
-      // Spring smoothly back out
       const relaxRate = 1 - Math.exp(-7 * dt);
       this.currentDistance += (safeDist - this.currentDistance) * relaxRate;
     }
@@ -102,7 +104,12 @@ export class ThirdPersonCamera {
       if (this.shakeTime === 0) this.shakeIntensity = 0;
     }
 
+    // Subtle Dutch roll tilt during wall running
+    const targetRoll = (opts?.wallRunSide ?? 0) * -0.14;
+    this.currentRoll += (targetRoll - this.currentRoll) * (1 - Math.exp(-10 * dt));
+
     camera.position.copy(this.camPos);
+    camera.up.set(Math.sin(this.currentRoll), Math.cos(this.currentRoll), 0);
     camera.lookAt(this.focusPos.x, this.focusPos.y + 0.15, this.focusPos.z);
   }
 
@@ -114,6 +121,7 @@ export class ThirdPersonCamera {
     const radius = 19.5;
     const angle = elapsed * 0.18;
     const height = 7.5 + Math.sin(elapsed * 0.35) * 1.4;
+    camera.up.set(0, 1, 0);
     camera.position.set(
       center.x + Math.sin(angle) * radius,
       center.y + height,

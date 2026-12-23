@@ -1,6 +1,6 @@
 export type PlatformShape = 'box' | 'cylinder' | 'ramp';
 export type RampDirection = '+x' | '-x' | '+z' | '-z';
-export type PlatformTag = 'normal' | 'ramp' | 'moving' | 'crumble' | 'jumppad' | 'arena';
+export type PlatformTag = 'normal' | 'ramp' | 'moving' | 'crumble' | 'jumppad' | 'arena' | 'wall';
 
 export interface Vec3 {
   x: number;
@@ -474,3 +474,105 @@ export function raycastSegmentPlatforms(
 
   return closestT;
 }
+
+export interface WallContact {
+  platformId: string;
+  tag: PlatformTag;
+  normalX: number;
+  normalZ: number;
+  wallSurfaceX: number;
+  wallSurfaceZ: number;
+}
+
+/**
+ * Detects a nearby vertical wall face suitable for wall running.
+ * Checks solid boxes (including dedicated wall-run panels and tall island walls)
+ * where the player's body overlaps the wall vertically and is within attach reach.
+ */
+export function detectWallContact(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  height: number,
+  platforms: PlatformCollider[],
+  reach = 0.42,
+): WallContact | null {
+  let best: WallContact | null = null;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (!p.active || p.shape !== 'box') continue;
+
+    // Require wall to have enough vertical height to run along
+    const wallHeight = p.maxY - p.minY;
+    if (wallHeight < 1.6) continue;
+
+    // Player torso must vertically overlap the wall face (not standing on top or underneath)
+    const bodyBottom = y + 0.25;
+    const bodyTop = y + height - 0.15;
+    if (bodyTop <= p.minY + 0.15 || bodyBottom >= p.maxY - 0.15) continue;
+
+    const maxProbe = radius + reach;
+
+    // Check X faces (minX and maxX) if Z overlaps wall span
+    if (z >= p.minZ - 0.15 && z <= p.maxZ + 0.15) {
+      const distLeft = p.minX - x;
+      if (distLeft >= radius * 0.5 && distLeft <= maxProbe && distLeft < bestDist) {
+        bestDist = distLeft;
+        best = {
+          platformId: p.id,
+          tag: p.tag,
+          normalX: -1,
+          normalZ: 0,
+          wallSurfaceX: p.minX,
+          wallSurfaceZ: z,
+        };
+      }
+      const distRight = x - p.maxX;
+      if (distRight >= radius * 0.5 && distRight <= maxProbe && distRight < bestDist) {
+        bestDist = distRight;
+        best = {
+          platformId: p.id,
+          tag: p.tag,
+          normalX: 1,
+          normalZ: 0,
+          wallSurfaceX: p.maxX,
+          wallSurfaceZ: z,
+        };
+      }
+    }
+
+    // Check Z faces (minZ and maxZ) if X overlaps wall span
+    if (x >= p.minX - 0.15 && x <= p.maxX + 0.15) {
+      const distBack = p.minZ - z;
+      if (distBack >= radius * 0.5 && distBack <= maxProbe && distBack < bestDist) {
+        bestDist = distBack;
+        best = {
+          platformId: p.id,
+          tag: p.tag,
+          normalX: 0,
+          normalZ: -1,
+          wallSurfaceX: x,
+          wallSurfaceZ: p.minZ,
+        };
+      }
+      const distFront = z - p.maxZ;
+      if (distFront >= radius * 0.5 && distFront <= maxProbe && distFront < bestDist) {
+        bestDist = distFront;
+        best = {
+          platformId: p.id,
+          tag: p.tag,
+          normalX: 0,
+          normalZ: 1,
+          wallSurfaceX: x,
+          wallSurfaceZ: p.maxZ,
+        };
+      }
+    }
+  }
+
+  return best;
+}
+

@@ -6,6 +6,8 @@ export interface InputSnapshot {
   jumpPressed: boolean;
   jumpHeld: boolean;
   dashPressed: boolean;
+  slidePressed: boolean;
+  slideHeld: boolean;
   respawnPressed: boolean;
   pausePressed: boolean;
 }
@@ -15,6 +17,7 @@ export class InputManager {
   private keys = new Set<string>();
   private jumpQueued = false;
   private dashQueued = false;
+  private slideQueued = false;
   private respawnQueued = false;
   private pauseQueued = false;
 
@@ -29,6 +32,7 @@ export class InputManager {
   // Gamepad previous frame button states for edge detection
   private prevGpJump = false;
   private prevGpDash = false;
+  private prevGpSlide = false;
   private prevGpPause = false;
   private prevGpRespawn = false;
 
@@ -92,6 +96,7 @@ export class InputManager {
   public clearTransient(): void {
     this.jumpQueued = false;
     this.dashQueued = false;
+    this.slideQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
     this.mouseDeltaX = 0;
@@ -107,6 +112,9 @@ export class InputManager {
       if (!e.repeat) {
         if (e.code === 'Space') this.jumpQueued = true;
         if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.dashQueued = true;
+        if (e.code === 'KeyC' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+          this.slideQueued = true;
+        }
         if (e.code === 'KeyR') this.respawnQueued = true;
         if (e.code === 'Escape') this.pauseQueued = true;
       }
@@ -176,11 +184,15 @@ export class InputManager {
     let jumpPressed = this.jumpQueued;
     let jumpHeld = this.keys.has('Space');
     let dashPressed = this.dashQueued;
+    let slidePressed = this.slideQueued;
+    let slideHeld =
+      this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.keys.has('ControlRight');
     let respawnPressed = this.respawnQueued;
     let pausePressed = this.pauseQueued;
 
     this.jumpQueued = false;
     this.dashQueued = false;
+    this.slideQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
 
@@ -207,17 +219,21 @@ export class InputManager {
       const btn = (idx: number): boolean => Boolean(gp.buttons[idx]?.pressed);
       const gpJump = btn(0); // A / Cross
       const gpDash = btn(1) || btn(5) || btn(7); // B / RB / RT
+      const gpSlide = btn(2) || btn(4) || btn(6); // X / LB / LT
       const gpRespawn = btn(3); // Y / Triangle
       const gpPause = btn(9); // Start / Options
 
       if (gpJump && !this.prevGpJump) jumpPressed = true;
       if (gpJump) jumpHeld = true;
       if (gpDash && !this.prevGpDash) dashPressed = true;
+      if (gpSlide && !this.prevGpSlide) slidePressed = true;
+      if (gpSlide) slideHeld = true;
       if (gpRespawn && !this.prevGpRespawn) respawnPressed = true;
       if (gpPause && !this.prevGpPause) pausePressed = true;
 
       this.prevGpJump = gpJump;
       this.prevGpDash = gpDash;
+      this.prevGpSlide = gpSlide;
       this.prevGpRespawn = gpRespawn;
       this.prevGpPause = gpPause;
       break;
@@ -237,6 +253,8 @@ export class InputManager {
       jumpPressed,
       jumpHeld,
       dashPressed,
+      slidePressed,
+      slideHeld,
       respawnPressed,
       pausePressed,
     };

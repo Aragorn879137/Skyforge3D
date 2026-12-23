@@ -8,6 +8,7 @@ import {
   addShard,
   addShardArc,
   addStaticIsland,
+  addWallRunPanel,
   LevelInstance,
   LevelMaterialPalette,
 } from './LevelPrimitives';
@@ -48,7 +49,7 @@ export function computeEndlessPhysicsEnvelope(): EndlessPhysicsEnvelope {
   // Conservative 62% safety envelope so gaps feel exhilarating yet never impossible
   const maxSafeGap = Math.floor((doubleJumpHorizontalReach * 0.62) * 10) / 10;
   const maxSafeRise = Math.floor(((h1 + h2) * 0.66) * 10) / 10;
-  const jumpPadRise = Math.floor(((24.5 * 24.5) / (2 * gUp) * 0.72) * 10) / 10;
+  const jumpPadRise = Math.floor(((33.0 * 33.0) / (2 * gUp) * 0.62) * 10) / 10;
 
   return {
     effectiveMoveSpeed: v,
@@ -62,7 +63,7 @@ export function computeEndlessPhysicsEnvelope(): EndlessPhysicsEnvelope {
   };
 }
 
-export type EndlessSegmentKind = 'stepping' | 'moving' | 'jumppad' | 'crumble' | 'ramp';
+export type EndlessSegmentKind = 'stepping' | 'moving' | 'jumppad' | 'crumble' | 'wallrun' | 'ramp';
 
 export interface GeneratedSegmentRecord {
   index: number;
@@ -91,6 +92,7 @@ export class EndlessCourseGenerator {
     'stepping',
     'moving',
     'jumppad',
+    'wallrun',
     'crumble',
     'ramp',
   ];
@@ -278,41 +280,110 @@ export class EndlessCourseGenerator {
       addStaticIsland(this.level, this.palette, `end_${idx}_mv_land`, this.cursorX, this.cursorY, landZ, 8.5, 2.0, landD, 'sapphire');
       this.cursorZ = landZ - landD * 0.5;
     } else if (kind === 'jumppad') {
-      // Launch island with glowing cyan Jump Pad
+      // Launch island with high-vault glowing cyan Jump Pad
       const gap1 = 4.5;
       const d1 = 8.0;
       const z1 = this.cursorZ - gap1 - d1 * 0.5;
       addStaticIsland(this.level, this.palette, `end_${idx}_jp_base`, this.cursorX, this.cursorY, z1, 8.5, 2.0, d1, 'cyan');
-      addJumpPad(this.level, this.palette, `end_${idx}_jp`, this.cursorX, this.cursorY, z1 - 1.5, 24.5, 3.0, 0, -1);
+      addJumpPad(this.level, this.palette, `end_${idx}_jp`, this.cursorX, this.cursorY, z1 - 1.5, 33.0, 3.6, 0, -1);
 
-      // High landing terrace well within jump-pad rise envelope
-      const rise = Math.min(this.envelope.jumpPadRise, 5.6);
-      const vaultGap = 7.4;
-      const d2 = 10.0;
+      // High sky-tower landing terrace well within boosted jump-pad envelope
+      const rise = Math.min(this.envelope.jumpPadRise, 9.2);
+      const vaultGap = 8.4;
+      const d2 = 10.5;
       const z2 = z1 - d1 * 0.5 - vaultGap - d2 * 0.5;
       const nextY = this.cursorY + rise;
 
       maxObservedGap = Math.max(maxObservedGap, gap1);
-      // Note: jump pad vertical vault is powered by pad, not raw jump
       maxObservedRise = Math.max(maxObservedRise, 0);
 
-      addStaticIsland(this.level, this.palette, `end_${idx}_jp_top`, this.cursorX, nextY, z2, 9.5, 2.2, d2, 'sapphire');
+      addStaticIsland(this.level, this.palette, `end_${idx}_jp_top`, this.cursorX, nextY, z2, 9.8, 2.2, d2, 'sapphire');
       addShardArc(
         this.level,
         this.palette,
         `end_${idx}_jpsh`,
         this.cursorX,
-        this.cursorY + 2.4,
+        this.cursorY + 4.5,
         z1 - 2.0,
         this.cursorX,
-        nextY + 1.6,
+        nextY + 2.2,
         z2 + 1.5,
-        3.2,
+        4.6,
         5,
       );
 
       this.cursorY = nextY;
       this.cursorZ = z2 - d2 * 0.5;
+    } else if (kind === 'wallrun') {
+      // Alternating Left/Right Wall-Run Sky Corridor with safe landing deck
+      const entryGap = 4.0;
+      const wallLen = 13.5;
+      const wall1Z = this.cursorZ - entryGap - wallLen * 0.5;
+      const wall2Z = wall1Z - wallLen - 2.8;
+
+      addWallRunPanel(
+        this.level,
+        this.palette,
+        `end_${idx}_wr_l`,
+        this.cursorX - 3.4,
+        this.cursorY + 2.6,
+        wall1Z,
+        1.1,
+        4.8,
+        wallLen,
+        'cyan',
+      );
+      addShardArc(
+        this.level,
+        this.palette,
+        `end_${idx}_wrsh1`,
+        this.cursorX - 2.0,
+        this.cursorY + 2.2,
+        wall1Z + wallLen * 0.35,
+        this.cursorX - 2.0,
+        this.cursorY + 2.5,
+        wall1Z - wallLen * 0.35,
+        0.7,
+        3,
+      );
+
+      addWallRunPanel(
+        this.level,
+        this.palette,
+        `end_${idx}_wr_r`,
+        this.cursorX + 3.4,
+        this.cursorY + 3.1,
+        wall2Z,
+        1.1,
+        4.8,
+        wallLen,
+        'amber',
+      );
+      addShardArc(
+        this.level,
+        this.palette,
+        `end_${idx}_wrsh2`,
+        this.cursorX + 2.0,
+        this.cursorY + 2.7,
+        wall2Z + wallLen * 0.35,
+        this.cursorX + 2.0,
+        this.cursorY + 3.0,
+        wall2Z - wallLen * 0.35,
+        0.7,
+        3,
+      );
+
+      // Recovery landing platform
+      const recD = 9.5;
+      const recZ = wall2Z - wallLen * 0.5 - 4.2 - recD * 0.5;
+      const nextY = this.cursorY + 1.0;
+      addStaticIsland(this.level, this.palette, `end_${idx}_wr_land`, this.cursorX, nextY, recZ, 9.6, 2.0, recD, 'cyan');
+
+      maxObservedGap = Math.max(maxObservedGap, entryGap);
+      maxObservedRise = Math.max(maxObservedRise, 1.0);
+
+      this.cursorY = nextY;
+      this.cursorZ = recZ - recD * 0.5;
     } else if (kind === 'crumble') {
       const hexCount = 4;
       for (let h = 0; h < hexCount; h++) {

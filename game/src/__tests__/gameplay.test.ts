@@ -7,7 +7,7 @@ import {
 } from '../engine/Physics';
 import { InputSnapshot } from '../engine/InputManager';
 import { PLAYER_PHYSICS, PlayerController } from '../player/PlayerController';
-import { buildStage3 } from '../levels/CampaignStages';
+import { buildStage1, buildStage2, buildStage3 } from '../levels/CampaignStages';
 import {
   LevelMaterialPalette,
   setPortalLocked,
@@ -29,6 +29,8 @@ function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
     jumpPressed: false,
     jumpHeld: false,
     dashPressed: false,
+    slidePressed: false,
+    slideHeld: false,
     respawnPressed: false,
     pausePressed: false,
     ...overrides,
@@ -180,6 +182,94 @@ describe('Skyforge3D Core 3D Platforming Physics', () => {
     expect(hit).not.toBeNull();
     expect(hit!.y).toBeCloseTo(1.5, 2);
     expect(hit!.distance).toBeCloseTo(4.5, 2);
+  });
+
+  it('triggers power slide with speed burst, lowered height, and slide-jump momentum boost', () => {
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 60, 2, 60)];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+
+    // Build running speed forward (-Z)
+    for (let i = 0; i < 20; i++) {
+      player.step(emptyInput({ moveZ: 1 }), 0, ground, -20, 1 / 60);
+    }
+    expect(player.state.grounded).toBe(true);
+
+    // Initiate slide
+    const slideEv = player.step(
+      emptyInput({ moveZ: 1, slidePressed: true, slideHeld: true }),
+      0,
+      ground,
+      -20,
+      1 / 60,
+    );
+    expect(slideEv.slideStarted).toBe(true);
+    expect(player.isSliding()).toBe(true);
+    expect(player.state.height).toBeCloseTo(PLAYER_PHYSICS.slideHeight, 2);
+    expect(Math.hypot(player.state.vx, player.state.vz)).toBeGreaterThan(17);
+
+    // Slide-Jump cancels slide into high-momentum long jump
+    const sjEv = player.step(
+      emptyInput({ moveZ: 1, slideHeld: true, jumpPressed: true, jumpHeld: true }),
+      0,
+      ground,
+      -20,
+      1 / 60,
+    );
+    expect(sjEv.slideJumped).toBe(true);
+    expect(player.isSliding()).toBe(false);
+    expect(player.state.height).toBeCloseTo(PLAYER_PHYSICS.height, 2);
+    expect(player.state.vy).toBeGreaterThan(13.5);
+    expect(Math.hypot(player.state.vx, player.state.vz)).toBeGreaterThan(14);
+  });
+
+  it('attaches to wall panels for low-gravity wall running, refreshes double jump, and wall-jumps diagonally', () => {
+    const player = new PlayerController();
+    // Vertical wall panel on player's left (X = -2..-1, Y = 0..6, Z = -20..0)
+    const wall = createBoxCollider('wall_l', -1.5, 3, -10, 1.0, 6.0, 20.0, 'wall');
+    const platforms: PlatformCollider[] = [wall];
+
+    // Place player airborne right beside the +X face of the wall (-1.0) moving forward (-Z)
+    player.setSpawn(-0.45, 2.5, -2);
+    player.respawn();
+    player.canDoubleJump = false;
+    player.state.vz = -11.5;
+    player.state.vy = 1.0;
+
+    const attachEv = player.step(emptyInput({ moveZ: 1 }), 0, platforms, -20, 1 / 60);
+    expect(attachEv.wallRunStarted).toBe(true);
+    expect(player.isWallRunning()).toBe(true);
+    expect(player.canDoubleJump).toBe(true); // Refreshed on wall attach!
+    expect(player.wallNormalX).toBe(1);
+
+    // Step 20 frames along wall — player maintains brisk forward speed with minimal drop
+    const yStart = player.state.y;
+    for (let i = 0; i < 20; i++) {
+      player.step(emptyInput({ moveZ: 1 }), 0, platforms, -20, 1 / 60);
+    }
+    expect(player.isWallRunning()).toBe(true);
+    expect(player.state.y).toBeGreaterThan(yStart - 0.6);
+
+    // Press Space to Wall-Jump diagonally away from wall (+X normal and -Z forward)
+    const wjEv = player.step(emptyInput({ moveZ: 1, jumpPressed: true, jumpHeld: true }), 0, platforms, -20, 1 / 60);
+    expect(wjEv.wallJumped).toBe(true);
+    expect(player.isWallRunning()).toBe(false);
+    expect(player.state.vx).toBeGreaterThan(9);
+    expect(player.state.vy).toBeGreaterThan(13);
+  });
+
+  it('launches players significantly higher on boosted jump pads across all campaign stages', () => {
+    const palette = new LevelMaterialPalette();
+    const allPads = [
+      ...buildStage1(palette).jumpPads,
+      ...buildStage2(palette).jumpPads,
+      ...buildStage3(palette).jumpPads,
+    ];
+    expect(allPads.length).toBeGreaterThanOrEqual(8);
+    for (const pad of allPads) {
+      expect(pad.boostVy).toBeGreaterThanOrEqual(31.0);
+    }
   });
 });
 
