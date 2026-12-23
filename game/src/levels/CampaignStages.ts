@@ -307,8 +307,8 @@ export function buildStage3(palette: LevelMaterialPalette): LevelInstance {
       arenaX + ox,
       arenaY,
       arenaZ + oz,
-      66.0,
-      5.2,
+      44.0,
+      6.2,
       dx,
       dz,
     );

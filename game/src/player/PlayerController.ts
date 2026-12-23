@@ -86,6 +86,7 @@ export class PlayerController {
   public coyoteTimer = 0;
   public jumpBufferTimer = 0;
   public canDoubleJump = true;
+  private jumpCutAllowed = false;
 
   public dashTimer = 0;
   public dashCooldownTimer = 0;
@@ -144,6 +145,7 @@ export class PlayerController {
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.canDoubleJump = true;
+    this.jumpCutAllowed = false;
     this.dashTimer = 0;
     this.dashCooldownTimer = 0;
     this.sliding = false;
@@ -162,6 +164,7 @@ export class PlayerController {
     this.state.groundPlatformId = null;
     this.coyoteTimer = 0;
     this.canDoubleJump = true;
+    this.jumpCutAllowed = false; // Never cut a jump-pad launch when Space isn't held!
     this.dashTimer = 0;
     this.stopSlide();
     this.exitWallRun(false);
@@ -418,6 +421,7 @@ export class PlayerController {
         this.state.vz = this.wallNormalZ * push + this.wallRunDirZ * fwd;
         this.state.vy = PLAYER_PHYSICS.wallJumpVy * jumpMult;
         this.canDoubleJump = true;
+        this.jumpCutAllowed = false;
         this.jumpBufferTimer = 0;
         this.exitWallRun(true);
         events.wallJumped = true;
@@ -441,12 +445,14 @@ export class PlayerController {
         this.state.groundPlatformId = null;
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
+        this.jumpCutAllowed = true;
         this.dashTimer = 0;
         events.jumped = true;
       } else if (this.canDoubleJump) {
         this.state.vy = PLAYER_PHYSICS.doubleJumpVelocity * jumpMult;
         this.canDoubleJump = false;
         this.jumpBufferTimer = 0;
+        this.jumpCutAllowed = true;
         this.dashTimer = 0;
         if (wishLen > 0.1) {
           this.state.vx = this.state.vx * 0.45 + wishX * maxSpeed * 0.72;
@@ -456,8 +462,18 @@ export class PlayerController {
       }
     }
 
-    // Variable jump height: release jump early while ascending
-    if (!input.jumpHeld && this.state.vy > 3.5 && this.dashTimer <= 0 && !this.wallRunning) {
+    if (this.state.vy <= 0) {
+      this.jumpCutAllowed = false;
+    }
+
+    // Variable jump height: only cut manual jumps, NEVER jump-pad or wall-jump launches
+    if (
+      this.jumpCutAllowed &&
+      !input.jumpHeld &&
+      this.state.vy > 3.5 &&
+      this.dashTimer <= 0 &&
+      !this.wallRunning
+    ) {
       this.state.vy *= Math.pow(PLAYER_PHYSICS.jumpCutMultiplier, dt * 12);
     }
 

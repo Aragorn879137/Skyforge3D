@@ -259,17 +259,35 @@ describe('Skyforge3D Core 3D Platforming Physics', () => {
     expect(player.state.vy).toBeGreaterThan(13);
   });
 
-  it('launches players at least 2x higher on doubled jump pads across all campaign stages', () => {
+  it('launches players to full uncut sky-vault height on jump pads even when Space is not held', () => {
     const palette = new LevelMaterialPalette();
-    const allPads = [
-      ...buildStage1(palette).jumpPads,
-      ...buildStage2(palette).jumpPads,
-      ...buildStage3(palette).jumpPads,
-    ];
-    expect(allPads.length).toBeGreaterThanOrEqual(8);
-    for (const pad of allPads) {
+    const s1 = buildStage1(palette);
+    const s2 = buildStage2(palette);
+    const s3 = buildStage3(palette);
+
+    // All course/tower jump pads should be >= 66 m/s; boss arena pads >= 44 m/s
+    for (const pad of [...s1.jumpPads, ...s2.jumpPads]) {
       expect(pad.boostVy).toBeGreaterThanOrEqual(66.0);
     }
+    for (const pad of s3.jumpPads) {
+      expect(pad.boostVy).toBeGreaterThanOrEqual(44.0);
+    }
+
+    // Simulate actual physics flight after hitting a 68 m/s jump pad WITHOUT holding Space
+    const player = new PlayerController();
+    const ground: PlatformCollider[] = [createBoxCollider('p1', 0, -1, 0, 20, 2, 20)];
+    player.setSpawn(0, 0.01, 0);
+    player.respawn();
+    player.applyJumpPad(68.0, 0, 0, -1);
+
+    let peakY = 0;
+    for (let i = 0; i < 150; i++) {
+      player.step(emptyInput({ jumpHeld: false }), 0, ground, -20, 1 / 60);
+      if (player.state.y > peakY) peakY = player.state.y;
+    }
+
+    // Uncut apex for vy=68, g=34 is ~68m (previously bugged to ~8m when jumpHeld=false!)
+    expect(peakY).toBeGreaterThan(60);
   });
 });
 
