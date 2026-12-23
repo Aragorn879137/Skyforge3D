@@ -16,3 +16,5 @@ release/
 Thumbs.db
 .vs/
 *.user
+
+!dist-win/Skyforge3D-win-x64.zip
