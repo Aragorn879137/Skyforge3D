@@ -781,6 +781,10 @@ input[type='range'] {
 }
 
 /* --- Open World: World Map, Compass & Grapple Lock-On Reticle --- */
+#world-map-overlay {
+  z-index: 30;
+}
+
 .world-map-grid {
   display: grid;
   grid-template-columns: minmax(260px, 380px) 1fr;
@@ -875,4 +879,343 @@ input[type='range'] {
     opacity: 1;
   }
 }
+
+/* --- Wingsuit Time-Trial Race HUD & Offscreen Arrow --- */
+.race-hud-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 320px;
+}
+
+.race-hud-top-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 20px;
+}
+
+.race-timer-val {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  text-shadow: 0 0 18px rgba(56, 224, 255, 0.55);
+}
+
+.race-ring-badge {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.race-speed-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.race-speed-gauge {
+  width: 112px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.race-speed-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2fe6c8, #5ef2ff, #ffffff);
+  transition: width 60ms linear;
+}
+
+.race-split-pill {
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  border: 1px solid transparent;
+  background: rgba(8, 22, 46, 0.85);
+}
+
+.race-split-pill.ahead {
+  color: #5ef2ff;
+  border-color: rgba(94, 242, 255, 0.7);
+  box-shadow: 0 0 16px rgba(94, 242, 255, 0.35);
+}
+
+.race-split-pill.behind {
+  color: #ffc043;
+  border-color: rgba(255, 192, 67, 0.7);
+  box-shadow: 0 0 16px rgba(255, 192, 67, 0.3);
+}
+
+.race-countdown-hero {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  font-size: 86px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  text-shadow: 0 0 32px rgba(56, 224, 255, 0.9), 0 6px 24px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  z-index: 18;
+}
+
+.offscreen-arrow {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.offscreen-arrow-chevron {
+  width: 0;
+  height: 0;
+  border-top: 10px solid transparent;
+  border-bottom: 10px solid transparent;
+  border-left: 20px solid #5ef2ff;
+  filter: drop-shadow(0 0 10px rgba(94, 242, 255, 0.95));
+}
+
+.offscreen-arrow-dist {
+  font-size: 11px;
+  font-weight: 800;
+  color: #e8fbff;
+  background: rgba(7, 18, 38, 0.84);
+  border: 1px solid rgba(94, 242, 255, 0.55);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.hud-toast.builder-offset {
+  position: fixed;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+}
+
+/* --- Free-Fly Race Course Builder Toolbar --- */
+.builder-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 17;
+  pointer-events: auto;
+}
+
+.builder-slots {
+  display: flex;
+  gap: 8px;
+  background: rgba(7, 20, 42, 0.86);
+  border: 1px solid rgba(94, 242, 255, 0.35);
+  border-radius: 16px;
+  padding: 8px 10px;
+  backdrop-filter: blur(14px);
+}
+
+.builder-slot-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 108px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(92, 168, 255, 0.22);
+  background: rgba(12, 30, 62, 0.72);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 120ms ease;
+}
+
+.builder-slot-btn:hover {
+  border-color: rgba(94, 242, 255, 0.65);
+}
+
+.builder-slot-btn.active {
+  background: rgba(30, 120, 255, 0.32);
+  border-color: #5ef2ff;
+  box-shadow: 0 0 16px rgba(94, 242, 255, 0.32);
+}
+
+.builder-slot-key {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--cyan);
+  text-transform: uppercase;
+}
+
+.builder-slot-meta {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.builder-hotkeys-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(7, 18, 36, 0.84);
+  border: 1px solid rgba(92, 168, 255, 0.24);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.builder-hotkeys-bar kbd {
+  background: rgba(56, 182, 255, 0.2);
+  border: 1px solid rgba(94, 242, 255, 0.45);
+  color: #ffffff;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* --- World Map Tabs & Course Browser --- */
+.map-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.map-tab-btn {
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(92, 168, 255, 0.24);
+  background: rgba(11, 24, 52, 0.65);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.map-tab-btn.active {
+  background: rgba(30, 120, 255, 0.28);
+  border-color: #5ef2ff;
+  color: #ffffff;
+}
+
+.course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.course-card {
+  background: rgba(10, 24, 50, 0.72);
+  border: 1px solid rgba(92, 168, 255, 0.22);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.course-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.course-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.course-card-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.course-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-xs {
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(92, 168, 255, 0.28);
+  background: rgba(15, 34, 70, 0.8);
+  color: var(--text-primary);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.btn-xs:hover {
+  border-color: #5ef2ff;
+  background: rgba(30, 120, 255, 0.3);
+}
+
+.btn-xs.primary {
+  background: linear-gradient(135deg, #1e78ff, #26b8ff);
+  border-color: #7ef7ff;
+  color: #041022;
+}
+
+.btn-xs.danger:hover {
+  border-color: #ff5c6c;
+  background: rgba(255, 92, 108, 0.28);
+}
+
+.course-code-textarea {
+  width: 100%;
+  min-height: 68px;
+  border-radius: 8px;
+  border: 1px solid rgba(94, 242, 255, 0.35);
+  background: rgba(6, 16, 36, 0.9);
+  color: #e8fbff;
+  font-family: monospace;
+  font-size: 11px;
+  padding: 8px;
+  resize: vertical;
+}
+
+.course-form-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(94, 242, 255, 0.35);
+  background: rgba(7, 18, 40, 0.88);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 

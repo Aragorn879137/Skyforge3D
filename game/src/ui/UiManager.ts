@@ -4,6 +4,7 @@ import {
   GameSettings,
   GraphicsPreset,
   HudSnapshot,
+  RaceFinishSummary,
   SaveData,
   StageClearSummary,
   StageId,
@@ -16,6 +17,16 @@ export interface UiCallbacks {
   onResume: () => void;
   onRestartStage: () => void;
   onToggleWorldMap: () => void;
+  onToggleCourseBuilder: () => void;
+  onBuilderSelectSlot: (slot: 1 | 2 | 3 | 4) => void;
+  onBuilderTestRun: () => void;
+  onBuilderOpenSaveModal: () => void;
+  onBuilderSaveCourse: (name: string, mode: 'wingsuit' | 'hybrid', launchTestAfter: boolean) => void;
+  onBuilderCancelSaveModal: () => void;
+  onRaceRestart: () => void;
+  onRaceToggleGhost: () => void;
+  onRaceEditCourse: () => void;
+  onRaceExitToOpenWorld: () => void;
   onReturnToTitle: () => void;
   onQuitToDesktop: () => void;
   onSettingsChanged: (partial: Partial<GameSettings>) => void;
@@ -33,6 +44,28 @@ function formatTime(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }
 
+function formatRaceMillis(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const mins = Math.floor(clamped / 60);
+  const rem = clamped % 60;
+  const whole = Math.floor(rem);
+  const millis = Math.floor((rem - whole) * 1000);
+  return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+function formatSplitDelta(deltaSec: number): string {
+  const sign = deltaSec <= 0 ? '-' : '+';
+  return `${sign}${Math.abs(deltaSec).toFixed(2)}s`;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export class UiManager {
   private readonly root: HTMLElement;
   private readonly callbacks: UiCallbacks;
@@ -40,10 +73,17 @@ export class UiManager {
   private returnScreenFromSettings: 'title' | 'paused' = 'title';
   private settingsTab: 'display' | 'controls' | 'audio' = 'display';
   private isOpenWorldMode = false;
+  private isRaceActive = false;
 
   private saveData: SaveData;
   private lastStageSummary: StageClearSummary | null = null;
   private lastEndlessSummary: EndlessSummary | null = null;
+  private lastRaceSummary: RaceFinishSummary | null = null;
+  private courseSaveDraft: { name: string; mode: 'wingsuit' | 'hybrid'; ringCount: number } = {
+    name: 'New Sky Course',
+    mode: 'wingsuit',
+    ringCount: 0,
+  };
 
   // Live HUD DOM refs for 60fps zero-rebuild updates
   private hudRefs: {
@@ -65,8 +105,24 @@ export class UiManager {
     owHeading: HTMLElement;
     owRelics: HTMLElement;
     owChallenge: HTMLElement;
+    raceWrap: HTMLElement;
+    raceTimer: HTMLElement;
+    raceRingCount: HTMLElement;
+    raceSpeedText: HTMLElement;
+    raceSpeedFill: HTMLElement;
+    raceSplitPill: HTMLElement;
+    raceCountdown: HTMLElement;
+    offscreenArrow: HTMLElement;
+    offscreenChevron: HTMLElement;
+    offscreenDist: HTMLElement;
+    builderToolbar: HTMLElement;
+    builderSlotBtns: HTMLElement[];
+    builderSlot1Meta: HTMLElement;
+    builderSlot2Meta: HTMLElement;
+    builderStatusMeta: HTMLElement;
     grappleReticle: HTMLElement;
     toast: HTMLElement;
+    abilityCluster: HTMLElement;
     dashCircle: SVGCircleElement;
     dashLabel: HTMLElement;
     doubleJumpPip: HTMLElement;
@@ -88,6 +144,10 @@ export class UiManager {
 
   public setOpenWorldMode(active: boolean): void {
     this.isOpenWorldMode = active;
+  }
+
+  public setRaceActiveMode(active: boolean): void {
+    this.isRaceActive = active;
   }
 
   public getScreen(): GameScreen {
@@ -121,18 +181,45 @@ export class UiManager {
     this.render();
   }
 
+  public showRaceFinish(summary: RaceFinishSummary): void {
+    this.lastRaceSummary = summary;
+    this.screen = 'race-finish';
+    this.render();
+  }
+
+  public showCourseSaveModal(draft: { name: string; mode: 'wingsuit' | 'hybrid'; ringCount: number }): void {
+    this.courseSaveDraft = draft;
+    this.screen = 'course-save';
+    this.render();
+  }
+
   public updateHud(snap: HudSnapshot): void {
     if (this.screen !== 'playing' || !this.hudRefs) return;
     const h = this.hudRefs;
     const ow = snap.openWorld;
+    const race = snap.race;
+    const builder = snap.builder;
 
-    if (ow?.active) {
+    if (builder?.active) {
+      h.stageTitle.textContent = `COURSE BUILDER · ${builder.courseName.toUpperCase()}`;
+      h.checkpointMeta.textContent = `${builder.ringCount} RINGS · ${builder.thermalCount} THERMALS · ${builder.placeDistance}m`;
+      h.timerLabel.textContent = 'Mode';
+      h.timerVal.textContent = builder.courseMode === 'wingsuit' ? 'WINGSUIT' : 'HYBRID';
+      h.shardsVal.textContent = `${builder.ringCount} Rings`;
+    } else if (race?.active) {
+      h.stageTitle.textContent = race.courseName.toUpperCase();
+      h.checkpointMeta.textContent = `${race.mode === 'wingsuit' ? 'WINGSUIT TIME-TRIAL' : 'HYBRID RACE'}${race.isTestRun ? ' · TEST RUN [B] EDIT' : ''}`;
+      h.timerLabel.textContent = 'PB Ghost';
+      h.timerVal.textContent = race.hasPbGhost ? (race.ghostEnabled ? 'ACTIVE' : 'OFF') : 'NONE';
+      h.shardsVal.textContent = `${race.ringIndex} / ${race.totalRings}`;
+      h.controlsHintPip.textContent = '[W/S] DIVE/SWOOP · [A/D] BANK · [R] RESTART · [B] BUILDER';
+    } else if (ow?.active) {
       h.stageTitle.textContent = ow.regionName.toUpperCase();
-      h.checkpointMeta.textContent = `BEACONS ${ow.beaconsUnlocked}/${ow.totalBeacons} · [M] MAP`;
+      h.checkpointMeta.textContent = `BEACONS ${ow.beaconsUnlocked}/${ow.totalBeacons} · [M] MAP · [B] BUILDER`;
       h.timerLabel.textContent = 'Core Relics';
       h.timerVal.textContent = `${ow.relicsCollected} / ${ow.totalRelics}`;
       h.shardsVal.textContent = `${snap.shardsCollected} / ${snap.totalShards}`;
-      h.controlsHintPip.textContent = '[HOLD SPACE] GLIDE · [E] GRAPPLE · [M] MAP · [ESC] PAUSE';
+      h.controlsHintPip.textContent = '[SPACE] GLIDE · [F] WINGSUIT · [B] BUILDER · [M] MAP';
     } else {
       h.stageTitle.textContent = snap.stageName;
       h.checkpointMeta.textContent =
@@ -158,7 +245,7 @@ export class UiManager {
     }
 
     // Boss overhead HP bar
-    if (snap.boss.active) {
+    if (snap.boss.active && !race?.active && !builder?.active) {
       h.bossWrap.classList.remove('hidden');
       for (let i = 0; i < h.bossSegs.length; i++) {
         h.bossSegs[i].classList.toggle('filled', i < snap.boss.hp);
@@ -168,8 +255,66 @@ export class UiManager {
       h.bossWrap.classList.add('hidden');
     }
 
-    // Open World Compass & Timed Challenge Strip (hidden while boss bar is active)
-    if (ow?.active && !snap.boss.active) {
+    // Active Race HUD (top-center timer, ring count, airspeed, split delta, countdown, offscreen arrow)
+    if (race?.active) {
+      h.raceWrap.classList.remove('hidden');
+      h.raceTimer.textContent = formatRaceMillis(race.timerSec);
+      h.raceRingCount.textContent =
+        race.ringIndex >= race.totalRings
+          ? 'FINISH PORTAL!'
+          : `RING ${race.ringIndex + 1} / ${race.totalRings}`;
+      h.raceSpeedText.textContent = `${race.airspeedKmh} km/h (${race.airspeedMs.toFixed(1)} m/s)`;
+      const pct = Math.max(0, Math.min(100, (race.airspeedMs / 64) * 100));
+      h.raceSpeedFill.style.width = `${pct.toFixed(1)}%`;
+
+      if (race.splitVisible && race.splitDeltaSec !== null) {
+        h.raceSplitPill.classList.remove('hidden');
+        h.raceSplitPill.textContent = `SPLIT ${formatSplitDelta(race.splitDeltaSec)}`;
+        h.raceSplitPill.classList.toggle('ahead', race.splitDeltaSec <= 0);
+        h.raceSplitPill.classList.toggle('behind', race.splitDeltaSec > 0);
+      } else {
+        h.raceSplitPill.classList.add('hidden');
+      }
+
+      if (race.countdownLabel) {
+        h.raceCountdown.classList.remove('hidden');
+        h.raceCountdown.textContent = race.countdownLabel;
+      } else {
+        h.raceCountdown.classList.add('hidden');
+      }
+
+      if (race.offscreenArrow?.visible) {
+        h.offscreenArrow.classList.remove('hidden');
+        h.offscreenArrow.style.left = `${race.offscreenArrow.screenX.toFixed(1)}%`;
+        h.offscreenArrow.style.top = `${race.offscreenArrow.screenY.toFixed(1)}%`;
+        h.offscreenChevron.style.transform = `rotate(${race.offscreenArrow.angleDeg.toFixed(1)}deg)`;
+        h.offscreenDist.textContent = `${race.offscreenArrow.distanceM}m`;
+      } else {
+        h.offscreenArrow.classList.add('hidden');
+      }
+    } else {
+      h.raceWrap.classList.add('hidden');
+      h.raceCountdown.classList.add('hidden');
+      h.offscreenArrow.classList.add('hidden');
+    }
+
+    // Free-Fly Course Builder Toolbar
+    if (builder?.active) {
+      h.builderToolbar.classList.remove('hidden');
+      h.abilityCluster.classList.add('hidden');
+      h.builderSlotBtns.forEach((btn, i) => {
+        btn.classList.toggle('active', builder.selectedSlot === i + 1);
+      });
+      h.builderSlot1Meta.textContent = builder.midAirLaunch ? 'Mid-Air Dive' : 'Ground Pad';
+      h.builderSlot2Meta.textContent = `${builder.ringKind === 'boost' ? 'Boost' : 'Std'} · ${builder.ringSize}`;
+      h.builderStatusMeta.textContent = `Dist ${builder.placeDistance}m · Rings ${builder.ringCount}`;
+    } else {
+      h.builderToolbar.classList.add('hidden');
+      h.abilityCluster.classList.remove('hidden');
+    }
+
+    // Open World Compass & Timed Challenge Strip (hidden while boss bar, race, or builder is active)
+    if (ow?.active && !snap.boss.active && !race?.active && !builder?.active) {
       h.owWrap.classList.remove('hidden');
       const normDeg = (((-ow.playerYaw * 180) / Math.PI) % 360 + 360) % 360;
       const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -187,7 +332,7 @@ export class UiManager {
     }
 
     // Crisp on-screen Grapple Lock-On Reticle
-    if (ow?.grappleTarget?.visible) {
+    if (ow?.grappleTarget?.visible && !race?.active && !builder?.active) {
       h.grappleReticle.classList.remove('hidden');
       h.grappleReticle.style.left = `${(ow.grappleTarget.screenX * 100).toFixed(2)}%`;
       h.grappleReticle.style.top = `${(ow.grappleTarget.screenY * 100).toFixed(2)}%`;
@@ -205,7 +350,8 @@ export class UiManager {
       h.endlessWrap.classList.add('hidden');
     }
 
-    // Checkpoint / Portal / Beacon / Relic toast
+    // Checkpoint / Portal / Beacon / Relic / Builder toast
+    h.toast.classList.toggle('builder-offset', Boolean(builder?.active));
     if (snap.checkpointBannerTimer > 0 && snap.checkpointBannerText) {
       h.toast.classList.remove('hidden');
       h.toast.textContent = snap.checkpointBannerText;
@@ -221,7 +367,17 @@ export class UiManager {
     h.dashLabel.textContent = snap.dashCooldownProgress >= 0.999 ? 'DASH' : 'WAIT';
 
     h.doubleJumpPip.classList.toggle('spent', !snap.canDoubleJump);
-    if (ow?.onLaunchRail) {
+    if (race?.active && race.wingsuitActive) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = `WINGSUIT · ${race.airspeedKmh} KM/H`;
+      h.movementPip.style.color = '#5ef2ff';
+      h.movementPip.style.borderColor = 'rgba(94, 242, 255, 0.85)';
+    } else if (ow?.wingsuitActive) {
+      h.movementPip.classList.remove('hidden');
+      h.movementPip.textContent = `WINGSUIT FLIGHT · ${ow.wingsuitSpeedKmh ?? 0} KM/H ([F] EXIT)`;
+      h.movementPip.style.color = '#5ef2ff';
+      h.movementPip.style.borderColor = 'rgba(94, 242, 255, 0.85)';
+    } else if (ow?.onLaunchRail) {
       h.movementPip.classList.remove('hidden');
       h.movementPip.textContent = 'BOOST LAUNCH RAIL';
       h.movementPip.style.color = '#ffc043';
@@ -233,7 +389,7 @@ export class UiManager {
       h.movementPip.style.borderColor = 'rgba(47, 230, 200, 0.8)';
     } else if (ow?.gliding) {
       h.movementPip.classList.remove('hidden');
-      h.movementPip.textContent = 'ENERGY GLIDER ACTIVE';
+      h.movementPip.textContent = 'ENERGY GLIDER · [F] WINGSUIT';
       h.movementPip.style.color = '#2fe6c8';
       h.movementPip.style.borderColor = 'rgba(47, 230, 200, 0.75)';
     } else if (snap.wallRunning) {
@@ -249,7 +405,7 @@ export class UiManager {
     } else {
       h.movementPip.classList.add('hidden');
     }
-    h.pointerPrompt.classList.toggle('hidden', snap.pointerLocked);
+    h.pointerPrompt.classList.toggle('hidden', snap.pointerLocked || Boolean(builder?.active));
   }
 
   private render(): void {
@@ -277,6 +433,12 @@ export class UiManager {
         break;
       case 'endless-over':
         this.renderEndlessOver();
+        break;
+      case 'race-finish':
+        this.renderRaceFinishModal();
+        break;
+      case 'course-save':
+        this.renderCourseSaveModal();
         break;
     }
   }
@@ -495,6 +657,18 @@ export class UiManager {
           <div id="hud-boss-hint" class="boss-hint">Use arena Jump Pads to slam the exposed amber Top Core!</div>
         </div>
 
+        <div id="hud-race-wrap" class="hud-pill race-hud-center tabular hidden">
+          <div class="race-hud-top-row">
+            <div id="hud-race-timer" class="race-timer-val">00:00.000</div>
+            <div id="hud-race-ring-count" class="race-ring-badge">RING 1 / 6</div>
+          </div>
+          <div class="race-speed-row">
+            <div class="race-speed-gauge"><div id="hud-race-speed-fill" class="race-speed-fill"></div></div>
+            <span id="hud-race-speed-text">0 km/h (0.0 m/s)</span>
+          </div>
+          <div id="hud-race-split" class="race-split-pill hidden">SPLIT -0.00s</div>
+        </div>
+
         <div id="hud-ow-wrap" class="hud-pill ow-compass-pill tabular hidden">
           <div class="ow-compass-row">
             <span id="hud-ow-heading" style="color:var(--cyan)">N · 0°</span>
@@ -527,9 +701,57 @@ export class UiManager {
         </div>
       </div>
 
+      <div id="hud-race-countdown" class="race-countdown-hero tabular hidden">3</div>
+
+      <div id="hud-offscreen-arrow" class="offscreen-arrow hidden">
+        <div id="hud-offscreen-chevron" class="offscreen-arrow-chevron"></div>
+        <div id="hud-offscreen-dist" class="offscreen-arrow-dist tabular">80m</div>
+      </div>
+
       <div id="hud-grapple-reticle" class="grapple-reticle hidden">
         <div class="grapple-reticle-ring"></div>
         <div class="grapple-reticle-label">[E] GRAPPLE</div>
+      </div>
+
+      <div id="hud-builder-toolbar" class="builder-toolbar hidden">
+        <div class="builder-slots">
+          <button class="builder-slot-btn" data-slot="1">
+            <span class="builder-slot-key">1 · Start</span>
+            <span>Start Gate</span>
+            <span id="hud-builder-s1-meta" class="builder-slot-meta">Mid-Air Dive</span>
+          </button>
+          <button class="builder-slot-btn active" data-slot="2">
+            <span class="builder-slot-key">2 · Ring</span>
+            <span>Checkpoint Ring</span>
+            <span id="hud-builder-s2-meta" class="builder-slot-meta">Std · standard</span>
+          </button>
+          <button class="builder-slot-btn" data-slot="3">
+            <span class="builder-slot-key">3 · Thermal</span>
+            <span>Updraft Stream</span>
+            <span class="builder-slot-meta">64m Lift</span>
+          </button>
+          <button class="builder-slot-btn" data-slot="4">
+            <span class="builder-slot-key">4 · Finish</span>
+            <span>Finish Portal</span>
+            <span class="builder-slot-meta">Ice & Gold</span>
+          </button>
+          <div style="display:flex;flex-direction:column;gap:5px;justify-content:center;padding-left:4px;">
+            <button id="btn-builder-test" class="btn-xs primary">Test Run (T)</button>
+            <button id="btn-builder-save" class="btn-xs">Course Info / Save (K)</button>
+          </div>
+        </div>
+        <div class="builder-hotkeys-bar tabular">
+          <span id="hud-builder-status" style="color:var(--cyan);font-weight:700;">Dist 28m · Rings 0</span>
+          <span><kbd>LMB</kbd> Place</span>
+          <span><kbd>RMB</kbd> Delete</span>
+          <span><kbd>Scroll</kbd> Dist</span>
+          <span><kbd>Q/E</kbd> Yaw</span>
+          <span><kbd>F</kbd> Mode/Boost</span>
+          <span><kbd>V</kbd> Ring Size</span>
+          <span><kbd>G</kbd> Auto-Align All</span>
+          <span><kbd>Z</kbd> Undo</span>
+          <span><kbd>B</kbd> Exit</span>
+        </div>
       </div>
 
       <button id="hud-pointer-prompt" class="pointer-prompt">
@@ -538,7 +760,7 @@ export class UiManager {
 
       <div class="hud-bottom">
         <div id="hud-toast" class="hud-toast hidden">Checkpoint Reached</div>
-        <div class="ability-cluster">
+        <div id="hud-ability-cluster" class="ability-cluster">
           <div class="jump-pips">
             <div id="hud-movement-pip" class="pip-badge hidden">SLIDING</div>
             <div id="hud-double-jump" class="pip-badge">DOUBLE JUMP</div>
@@ -561,6 +783,26 @@ export class UiManager {
       this.callbacks.onRequestPointerLock();
     });
 
+    const builderSlotBtns = Array.from(wrap.querySelectorAll('.builder-slot-btn')) as HTMLElement[];
+    builderSlotBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const slot = Number(btn.dataset.slot) as 1 | 2 | 3 | 4;
+        this.callbacks.onBuilderSelectSlot(slot);
+      });
+    });
+
+    wrap.querySelector('#btn-builder-test')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onUiClick();
+      this.callbacks.onBuilderTestRun();
+    });
+    wrap.querySelector('#btn-builder-save')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onUiClick();
+      this.callbacks.onBuilderOpenSaveModal();
+    });
+
     this.hudRefs = {
       container: wrap,
       stageTitle: wrap.querySelector('#hud-stage-title') as HTMLElement,
@@ -580,8 +822,24 @@ export class UiManager {
       owHeading: wrap.querySelector('#hud-ow-heading') as HTMLElement,
       owRelics: wrap.querySelector('#hud-ow-relics') as HTMLElement,
       owChallenge: wrap.querySelector('#hud-ow-challenge') as HTMLElement,
+      raceWrap: wrap.querySelector('#hud-race-wrap') as HTMLElement,
+      raceTimer: wrap.querySelector('#hud-race-timer') as HTMLElement,
+      raceRingCount: wrap.querySelector('#hud-race-ring-count') as HTMLElement,
+      raceSpeedText: wrap.querySelector('#hud-race-speed-text') as HTMLElement,
+      raceSpeedFill: wrap.querySelector('#hud-race-speed-fill') as HTMLElement,
+      raceSplitPill: wrap.querySelector('#hud-race-split') as HTMLElement,
+      raceCountdown: wrap.querySelector('#hud-race-countdown') as HTMLElement,
+      offscreenArrow: wrap.querySelector('#hud-offscreen-arrow') as HTMLElement,
+      offscreenChevron: wrap.querySelector('#hud-offscreen-chevron') as HTMLElement,
+      offscreenDist: wrap.querySelector('#hud-offscreen-dist') as HTMLElement,
+      builderToolbar: wrap.querySelector('#hud-builder-toolbar') as HTMLElement,
+      builderSlotBtns,
+      builderSlot1Meta: wrap.querySelector('#hud-builder-s1-meta') as HTMLElement,
+      builderSlot2Meta: wrap.querySelector('#hud-builder-s2-meta') as HTMLElement,
+      builderStatusMeta: wrap.querySelector('#hud-builder-status') as HTMLElement,
       grappleReticle: wrap.querySelector('#hud-grapple-reticle') as HTMLElement,
       toast: wrap.querySelector('#hud-toast') as HTMLElement,
+      abilityCluster: wrap.querySelector('#hud-ability-cluster') as HTMLElement,
       dashCircle: wrap.querySelector('#hud-dash-circle') as unknown as SVGCircleElement,
       dashLabel: wrap.querySelector('#hud-dash-label') as HTMLElement,
       doubleJumpPip: wrap.querySelector('#hud-double-jump') as HTMLElement,
@@ -605,8 +863,19 @@ export class UiManager {
         <div class="menu-stack">
           <button id="btn-resume" class="btn btn-primary"><span>Resume Gameplay</span><span>Esc</span></button>
           ${
+            this.isRaceActive
+              ? `
+            <button id="btn-pause-race-restart" class="btn"><span>Restart Course Run</span><span>R</span></button>
+            <button id="btn-pause-race-exit" class="btn"><span>Exit Race to Open World</span><span>✦</span></button>
+            `
+              : ''
+          }
+          ${
             this.isOpenWorldMode
-              ? `<button id="btn-pause-map" class="btn"><span>Open World Map & Fast Travel</span><span>M</span></button>`
+              ? `
+            <button id="btn-pause-map" class="btn"><span>Open World Map & Courses</span><span>M</span></button>
+            <button id="btn-pause-builder" class="btn"><span>Create / Edit Course</span><span>B</span></button>
+            `
               : `<button id="btn-restart" class="btn"><span>Restart Stage</span><span>↺</span></button>`
           }
           <button id="btn-pause-settings" class="btn"><span>Settings</span><span>Display · Audio</span></button>
@@ -621,9 +890,21 @@ export class UiManager {
       this.callbacks.onUiClick();
       this.callbacks.onResume();
     });
+    wrap.querySelector('#btn-pause-race-restart')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceRestart();
+    });
+    wrap.querySelector('#btn-pause-race-exit')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceExitToOpenWorld();
+    });
     wrap.querySelector('#btn-pause-map')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onToggleWorldMap();
+    });
+    wrap.querySelector('#btn-pause-builder')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onToggleCourseBuilder();
     });
     wrap.querySelector('#btn-restart')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
@@ -1069,6 +1350,197 @@ export class UiManager {
     wrap.querySelector('#btn-endless-retry')?.addEventListener('click', () => {
       this.callbacks.onUiClick();
       this.callbacks.onStartStage(4);
+    });
+  }
+
+  private renderRaceFinishModal(): void {
+    const sum = this.lastRaceSummary;
+    if (!sum) return;
+
+    const deltaHtml =
+      sum.pbDeltaSec !== null
+        ? `<span class="race-split-pill ${sum.pbDeltaSec <= 0 ? 'ahead' : 'behind'}">${formatSplitDelta(sum.pbDeltaSec)} vs PB</span>`
+        : '<span class="btn-tag">FIRST CLEAR</span>';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'screen-overlay center-overlay';
+    wrap.innerHTML = `
+      <section class="glass-panel modal-panel" style="width:min(660px,94vw);">
+        <div class="modal-header">
+          <div>
+            <div class="brand-eyebrow">${sum.mode === 'wingsuit' ? 'Wingsuit Time-Trial' : 'Hybrid Sky-Course'} · Finish</div>
+            <h2 class="modal-title">${escapeHtml(sum.courseName)}</h2>
+          </div>
+          ${sum.isNewPb ? '<span class="btn-tag">NEW PERSONAL BEST!</span>' : deltaHtml}
+        </div>
+
+        <div class="summary-grid tabular">
+          <div class="summary-box">
+            <div class="lbl">Final Time</div>
+            <div class="val" style="color:var(--cyan)">${formatRaceMillis(sum.finalTimeSec)}</div>
+          </div>
+          <div class="summary-box">
+            <div class="lbl">Personal Best</div>
+            <div class="val" style="color:var(--amber)">${formatRaceMillis(sum.bestTimeSec)}</div>
+          </div>
+          <div class="summary-box">
+            <div class="lbl">PB Delta</div>
+            <div class="val" style="color:${sum.pbDeltaSec !== null && sum.pbDeltaSec <= 0 ? '#5ef2ff' : '#ffc043'}">
+              ${sum.pbDeltaSec !== null ? formatSplitDelta(sum.pbDeltaSec) : 'NEW'}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:var(--text-secondary);margin-bottom:8px;">
+            Top 5 Saved Runs — ${escapeHtml(sum.courseName)}
+          </div>
+          <table class="leaderboard-table tabular">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Time</th>
+                <th>Splits</th>
+                <th>Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                sum.topRuns.length === 0
+                  ? '<tr><td colspan="4" style="color:var(--text-muted)">No saved runs yet.</td></tr>'
+                  : sum.topRuns
+                      .slice(0, 5)
+                      .map(
+                        (r, i) => `
+                  <tr>
+                    <td>#${i + 1}</td>
+                    <td><strong>${formatRaceMillis(r.timeSec)}</strong></td>
+                    <td>${r.splits.length} rings</td>
+                    <td style="color:var(--text-secondary)">${escapeHtml(r.date)}</td>
+                  </tr>
+                `,
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="action-row" style="justify-content:space-between;">
+          <button id="btn-race-toggle-ghost" class="btn">
+            <span>Ghost: ${sum.ghostEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="btn-race-edit" class="btn">Edit Course (B)</button>
+            <button id="btn-race-exit" class="btn">Return to Open World</button>
+            <button id="btn-race-again" class="btn btn-primary">Race Ghost Again (R)</button>
+          </div>
+        </div>
+      </section>
+    `;
+
+    this.root.appendChild(wrap);
+    wrap.querySelector('#btn-race-again')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceRestart();
+    });
+    wrap.querySelector('#btn-race-toggle-ghost')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceToggleGhost();
+      if (this.lastRaceSummary) {
+        this.lastRaceSummary = {
+          ...this.lastRaceSummary,
+          ghostEnabled: !this.lastRaceSummary.ghostEnabled,
+        };
+        this.render();
+      }
+    });
+    wrap.querySelector('#btn-race-edit')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceEditCourse();
+    });
+    wrap.querySelector('#btn-race-exit')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onRaceExitToOpenWorld();
+    });
+  }
+
+  private renderCourseSaveModal(): void {
+    const draft = this.courseSaveDraft;
+    let selectedMode: 'wingsuit' | 'hybrid' = draft.mode;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'screen-overlay center-overlay';
+    wrap.innerHTML = `
+      <section class="glass-panel modal-panel compact">
+        <div class="modal-header">
+          <div>
+            <div class="brand-eyebrow">Sky Archipelago · Course Builder</div>
+            <h2 class="modal-title">Course Info & Save</h2>
+            <p class="modal-subtitle">Name your course, select flight rules, and save locally (${draft.ringCount} rings placed).</p>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div>
+            <label for="input-course-name" style="display:block;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--text-secondary);margin-bottom:6px;">
+              Course Name
+            </label>
+            <input id="input-course-name" class="course-form-input" type="text" maxlength="48" value="${escapeHtml(draft.name)}" placeholder="e.g. Emerald Spire Dive" />
+          </div>
+
+          <div>
+            <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:var(--text-secondary);margin-bottom:6px;">
+              Course Mode
+            </div>
+            <div class="map-tabs" style="margin-bottom:0;">
+              <button id="btn-mode-wingsuit" type="button" class="map-tab-btn ${selectedMode === 'wingsuit' ? 'active' : ''}">
+                Wingsuit Time-Trial
+              </button>
+              <button id="btn-mode-hybrid" type="button" class="map-tab-btn ${selectedMode === 'hybrid' ? 'active' : ''}">
+                Hybrid Parkour + Glider
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-row" style="margin-top:10px;">
+          <button id="btn-save-cancel" class="btn">Back to Builder</button>
+          <button id="btn-save-only" class="btn">Save Course</button>
+          <button id="btn-save-test" class="btn btn-primary" ${draft.ringCount > 0 ? '' : 'disabled'}>Save & Test Run</button>
+        </div>
+      </section>
+    `;
+
+    this.root.appendChild(wrap);
+
+    const nameInput = wrap.querySelector('#input-course-name') as HTMLInputElement;
+    const btnWingsuit = wrap.querySelector('#btn-mode-wingsuit') as HTMLButtonElement;
+    const btnHybrid = wrap.querySelector('#btn-mode-hybrid') as HTMLButtonElement;
+
+    btnWingsuit.addEventListener('click', () => {
+      selectedMode = 'wingsuit';
+      btnWingsuit.classList.add('active');
+      btnHybrid.classList.remove('active');
+    });
+    btnHybrid.addEventListener('click', () => {
+      selectedMode = 'hybrid';
+      btnHybrid.classList.add('active');
+      btnWingsuit.classList.remove('active');
+    });
+
+    wrap.querySelector('#btn-save-cancel')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onBuilderCancelSaveModal();
+    });
+    wrap.querySelector('#btn-save-only')?.addEventListener('click', () => {
+      this.callbacks.onUiClick();
+      this.callbacks.onBuilderSaveCourse(nameInput.value, selectedMode, false);
+    });
+    wrap.querySelector('#btn-save-test')?.addEventListener('click', () => {
+      if (draft.ringCount <= 0) return;
+      this.callbacks.onUiClick();
+      this.callbacks.onBuilderSaveCourse(nameInput.value, selectedMode, true);
     });
   }
 }

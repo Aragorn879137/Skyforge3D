@@ -19,9 +19,17 @@ import {
   EndlessCourseGenerator,
 } from '../levels/EndlessGenerator';
 import { SaveManager } from '../save/SaveManager';
+import * as THREE from 'three';
+import { AudioEngine } from '../audio/AudioEngine';
 import { SpatialGrid } from '../openworld/SpatialGrid';
 import { buildSkyArchipelago } from '../openworld/ArchipelagoBuilder';
 import { TraversalSystems } from '../openworld/TraversalSystems';
+import { CourseStorage, validateAndSanitizeCourse } from '../racebuilder/CourseStorage';
+import { GhostPlayer, GhostRecorder, evaluateGhostAtTime } from '../racebuilder/GhostSystem';
+import { RaceBuilderManager } from '../racebuilder/RaceBuilderManager';
+import { intersectSegmentDisc } from '../racebuilder/RaceController';
+import { createShowcaseCourses } from '../racebuilder/ShowcaseCourses';
+import { WINGSUIT_CONSTANTS, WingsuitPhysics } from '../racebuilder/WingsuitPhysics';
 
 function emptyInput(overrides: Partial<InputSnapshot> = {}): InputSnapshot {
   return {
@@ -515,6 +523,176 @@ describe('Open World — Sky Archipelago Architecture & Traversal', () => {
     expect(railRes.railJustEntered).toBe(true);
     expect(railRes.onLaunchRail).toBe(true);
     expect(player.state.vx).toBeGreaterThan(30);
+  });
+});
+
+describe('Race Builder, Wingsuit Flight & Ghost Time-Trials', () => {
+  it('converts dive speed into swoop lift, clamps ±38° bank roll, and applies Boost Ring surges', () => {
+    const ws = new WingsuitPhysics();
+    const player = new PlayerController();
+    player.setSpawn(0, 120, 0);
+    player.respawn();
+    player.dashCooldownTimer = 1.0;
+
+    ws.enter(player, 0, 24, -0.1);
+    const startSpeed = ws.airspeed;
+
+    // Dive steeply for 1.5s (moveZ = +1 pitches nose down)
+    for (let i = 0; i < 90; i++) {
+      ws.step(player, emptyInput({ moveZ: 1 }), 0, 0.24, 1 / 60, { steerWithCamera: false });
+    }
+    const diveSpeed = ws.airspeed;
+    expect(diveSpeed).toBeGreaterThan(startSpeed + 12);
+    expect(player.state.vy).toBeLessThan(-5);
+
+    // Pull up sharply (moveZ = -1) -> converts stored dive speed into upward swoop lift!
+    let peakVy = -Infinity;
+    for (let i = 0; i < 45; i++) {
+      ws.step(player, emptyInput({ moveZ: -1 }), 0, 0.24, 1 / 60, { steerWithCamera: false });
+      peakVy = Math.max(peakVy, player.state.vy);
+    }
+    expect(peakVy).toBeGreaterThan(10);
+
+    // Bank hard right -> visual roll stays strictly clamped within ±38°
+    for (let i = 0; i < 60; i++) {
+      ws.step(player, emptyInput({ moveX: 1 }), 0, 0.24, 1 / 60, { steerWithCamera: false });
+    }
+    expect(Math.abs(ws.bankRoll)).toBeGreaterThan(0.35);
+    expect(Math.abs(ws.bankRoll)).toBeLessThanOrEqual(WINGSUIT_CONSTANTS.maxBankRollRad + 0.001);
+
+    // Boost Ring surge spikes airspeed and recharges Air Dash immediately
+    const beforeBoost = ws.airspeed;
+    ws.applyBoostRingSurge(player);
+    expect(ws.airspeed).toBeGreaterThan(beforeBoost);
+    expect(player.dashCooldownTimer).toBe(0);
+  });
+
+  it('detects swept segment-vs-disc ring passes at 60+ m/s without tunneling', () => {
+    const ringCenter = new THREE.Vector3(0, 40, -50);
+    const ringNormal = new THREE.Vector3(0, 0, -1);
+    const ringRadius = 6.4;
+
+    // 60 m/s dive moves 1.5+ units in a single frame right through the ring plane
+    const prev = new THREE.Vector3(1.2, 42.0, -48.2);
+    const curr = new THREE.Vector3(1.5, 41.2, -52.5);
+    expect(intersectSegmentDisc(prev, curr, ringCenter, ringNormal, ringRadius)).toBe(true);
+
+    // Grazing inside opening still counts
+    const prevEdge = new THREE.Vector3(5.8, 40.0, -48.5);
+    const currEdge = new THREE.Vector3(5.8, 40.0, -51.5);
+    expect(intersectSegmentDisc(prevEdge, currEdge, ringCenter, ringNormal, ringRadius)).toBe(true);
+
+    // Flying wide outside radius does not register
+    const prevMiss = new THREE.Vector3(11.0, 40.0, -48.0);
+    const currMiss = new THREE.Vector3(11.0, 40.0, -52.0);
+    expect(intersectSegmentDisc(prevMiss, currMiss, ringCenter, ringNormal, ringRadius)).toBe(false);
+  });
+
+  it('records 25 Hz ghosts, interpolates smoothly via slerp, and fades near the camera', () => {
+    const rec = new GhostRecorder();
+    rec.start();
+
+    const qStart = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0));
+    const qEnd = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
+    const qCur = new THREE.Quaternion();
+
+    for (let i = 0; i <= 60; i++) {
+      const t = i / 60;
+      qCur.slerpQuaternions(qStart, qEnd, t);
+      rec.recordStep(t, t * 40, 20 + t * 10, -t * 60, qCur, 1, 1 / 60);
+    }
+    const ghost = rec.finish(1.0, 40, 30, -60, qEnd, 1);
+    expect(ghost.sampleRateHz).toBe(25);
+    expect(ghost.frames.length / 9).toBeGreaterThanOrEqual(24);
+
+    // Mid-run interpolation at t = 0.5s
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const res = evaluateGhostAtTime(ghost, 0.5, pos, quat);
+    expect(res.finished).toBe(false);
+    expect(pos.x).toBeCloseTo(20, 0);
+    expect(pos.y).toBeCloseTo(25, 0);
+    expect(pos.z).toBeCloseTo(-30, 0);
+
+    // Proximity camera fade: fades down toward 0.08 when within 3.5 units of camera
+    const player = new GhostPlayer();
+    player.load(ghost);
+    const closeCam = new THREE.Vector3(20.5, 25.5, -30.5);
+    for (let i = 0; i < 40; i++) {
+      player.update(0.5, closeCam, 1 / 60);
+    }
+    expect(player.getCurrentOpacity()).toBeLessThanOrEqual(0.14);
+
+    const farCam = new THREE.Vector3(20, 25, -10);
+    for (let i = 0; i < 40; i++) {
+      player.update(0.5, farCam, 1 / 60);
+    }
+    expect(player.getCurrentOpacity()).toBeGreaterThan(0.45);
+  });
+
+  it('loads 3 Showcase courses, persists PB/Top 5/ghost, and validates Export/Import JSON', () => {
+    const storage = new CourseStorage(createShowcaseCourses());
+    const all = storage.getAllCourses();
+    expect(all.filter((c) => c.isShowcase).length).toBe(3);
+    expect(all.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['Nexus Dive', 'Glacial Slalom', 'Archipelago Circuit']),
+    );
+
+    // Record run result and verify PB + Top 5 sorting
+    const dummyGhost = { sampleRateHz: 25, totalTimeSec: 22.4, frames: [0, 0, 0, 0, 0, 0, 0, 1000, 1] };
+    const r1 = storage.recordRunResult('showcase_nexus_dive', 28.5, [5, 10, 15, 20, 24, 27], dummyGhost);
+    expect(r1.isNewPb).toBe(true);
+    const r2 = storage.recordRunResult('showcase_nexus_dive', 22.4, [4, 8, 12, 16, 19, 21], dummyGhost);
+    expect(r2.isNewPb).toBe(true);
+    expect(r2.pbDelta).toBeCloseTo(-6.1, 2);
+    expect(r2.course?.topRuns[0].timeSec).toBeCloseTo(22.4, 2);
+    expect(r2.course?.pbGhost?.totalTimeSec).toBeCloseTo(22.4, 2);
+
+    // Export and re-import creates a sanitized custom course copy
+    const code = storage.exportCourseCode('showcase_nexus_dive');
+    expect(code).not.toBeNull();
+    const imp = storage.importCourseCode(code!);
+    expect(imp.ok).toBe(true);
+    if (imp.ok) {
+      expect(imp.course.isShowcase).toBe(false);
+      expect(imp.course.rings.length).toBe(6);
+    }
+
+    // Reject malformed / empty-ring payloads safely
+    expect(storage.importCourseCode('{bad json').ok).toBe(false);
+    expect(validateAndSanitizeCourse({ start: { x: 0, y: 0, z: 0 }, finish: { x: 0, y: 0, z: 10 }, rings: [] })).toBeNull();
+  });
+
+  it('supports placing 5+ rings, auto-aligning, deleting, undoing, and validating test runs in RaceBuilderManager', () => {
+    const storage = new CourseStorage(createShowcaseCourses());
+    const audio = new AudioEngine();
+    const builder = new RaceBuilderManager(storage, audio);
+
+    builder.enter({ playerPos: new THREE.Vector3(0, 40, 0), cameraYaw: 0, createNew: true });
+    expect(builder.canTestRun()).toBe(false);
+
+    // Place 6 rings along a sweeping dive arc
+    builder.selectSlot(2);
+    for (let i = 1; i <= 6; i++) {
+      builder.placeCurrentPieceAt(new THREE.Vector3(i * 12, 40 - i * 4, -i * 28));
+    }
+    expect(builder.getDraftCourse().rings.length).toBe(6);
+    expect(builder.canTestRun()).toBe(true);
+
+    // Align all rings along Catmull-Rom spline tangent (G)
+    const alignMsg = builder.alignAllRings();
+    expect(alignMsg).toContain('Aligned 6 rings');
+
+    // Undo restores previous snapshot cleanly
+    builder.placeCurrentPieceAt(new THREE.Vector3(90, 12, -200));
+    expect(builder.getDraftCourse().rings.length).toBe(7);
+    expect(builder.undo()).toBe('Undid last edit');
+    expect(builder.getDraftCourse().rings.length).toBe(6);
+
+    // Save custom course persists to CourseStorage
+    const saved = builder.updateCourseMetaAndSave('Emerald Ridge Run', 'wingsuit');
+    expect(storage.getCourse(saved.id)?.name).toBe('Emerald Ridge Run');
+    expect(storage.getCourse(saved.id)?.rings.length).toBe(6);
   });
 });
 

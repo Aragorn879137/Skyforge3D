@@ -20,12 +20,18 @@ import { RegionId } from '../openworld/WorldChallenges';
 import { WorldMapUI } from '../openworld/WorldMapUI';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerMesh } from '../player/PlayerMesh';
+import { CourseStorage, RaceCourse } from '../racebuilder/CourseStorage';
+import { BuilderSlot, RaceBuilderManager } from '../racebuilder/RaceBuilderManager';
+import { RaceController } from '../racebuilder/RaceController';
+import { createShowcaseCourses } from '../racebuilder/ShowcaseCourses';
+import { WingsuitPhysics } from '../racebuilder/WingsuitPhysics';
 import { SaveManager } from '../save/SaveManager';
 import { GameSettings, HudSnapshot, RankMedal, StageId } from '../types';
 import { UiManager } from '../ui/UiManager';
 import { SkyEnvironment } from './Environment';
 import { InputManager } from './InputManager';
 import { ParticleSystem } from './Particles';
+import { raycastDown, resolvePlayerCollisions } from './Physics';
 import { GameRenderer } from './Renderer';
 import { ThirdPersonCamera } from './ThirdPersonCamera';
 
@@ -60,6 +66,10 @@ export class GameEngine {
   private readonly ui: UiManager;
   private readonly palette: LevelMaterialPalette;
   private readonly worldMap: WorldMapUI;
+  private readonly courseStorage: CourseStorage;
+  private readonly wingsuit: WingsuitPhysics;
+  private readonly raceController: RaceController;
+  private readonly raceBuilder: RaceBuilderManager;
 
   private titleShowcase: TitleShowcase;
   private activeLevel: LevelInstance | null = null;
@@ -104,6 +114,18 @@ export class GameEngine {
     this.playerMesh = new PlayerMesh();
     this.palette = new LevelMaterialPalette();
 
+    this.courseStorage = new CourseStorage(createShowcaseCourses());
+    this.wingsuit = new WingsuitPhysics();
+    this.raceController = new RaceController(
+      this.courseStorage,
+      this.wingsuit,
+      this.audio,
+      this.particles,
+    );
+    this.raceBuilder = new RaceBuilderManager(this.courseStorage, this.audio);
+    this.renderer.scene.add(this.raceController.group);
+    this.renderer.scene.add(this.raceBuilder.group);
+
     this.renderer.scene.add(this.playerMesh.root);
     this.renderer.scene.add(this.playerMesh.worldGroup);
     this.playerMesh.root.visible = false;
@@ -114,6 +136,12 @@ export class GameEngine {
 
     this.worldMap = new WorldMapUI({
       onFastTravel: (beaconId: RegionId) => {
+        this.raceController.stopRace();
+        this.raceBuilder.exit();
+        this.ui.setRaceActiveMode(false);
+        this.wingsuit.exit();
+        this.playerMesh.root.visible = true;
+        this.playerMesh.worldGroup.visible = true;
         if (this.openWorld) {
           this.openWorld.fastTravelToBeacon(
             beaconId,
@@ -125,9 +153,54 @@ export class GameEngine {
         }
         this.resumeGameplay();
       },
+      onFastTravelToPoint: (x, y, z, yaw, label) => {
+        this.raceController.stopRace();
+        this.raceBuilder.exit();
+        this.ui.setRaceActiveMode(false);
+        this.wingsuit.exit();
+        this.playerMesh.root.visible = true;
+        this.playerMesh.worldGroup.visible = true;
+        this.player.setSpawn(x, y, z);
+        this.player.respawn();
+        this.cameraRig.reset(x, y, z, yaw);
+        if (this.openWorld) {
+          this.openWorld.lastSafeX = x;
+          this.openWorld.lastSafeY = y;
+          this.openWorld.lastSafeZ = z;
+        }
+        this.showToast(`Warped to ${label}`, 2.4);
+        this.resumeGameplay();
+      },
+      onStartRaceCourse: (courseId: string) => {
+        const c = this.courseStorage.getCourse(courseId);
+        if (c) this.startRaceCourse(c, false);
+      },
+      onEditCourse: (courseId: string) => {
+        const c = this.courseStorage.getCourse(courseId);
+        if (c) this.enterCourseBuilder({ courseToEdit: c, keepUnlocked: true });
+      },
+      onCreateNewCourse: () => {
+        this.enterCourseBuilder({ createNew: true, keepUnlocked: true });
+      },
+      onDeleteCourse: (courseId: string) => {
+        this.courseStorage.deleteCourse(courseId);
+        this.worldMap.refreshCourses(this.courseStorage.getAllCourses());
+      },
+      onExportCourse: (courseId: string) => this.courseStorage.exportCourseCode(courseId),
+      onImportCourse: (codeText: string) => {
+        const res = this.courseStorage.importCourseCode(codeText);
+        if (res.ok) {
+          this.worldMap.refreshCourses(this.courseStorage.getAllCourses());
+        }
+        return res;
+      },
       onClose: () => {
         this.resumeGameplay();
       },
+    });
+
+    this.courseStorage.setOnChanged(() => {
+      this.worldMap.refreshCourses(this.courseStorage.getAllCourses());
     });
 
     this.ui = new UiManager(uiRoot, this.save.getData(), {
@@ -137,6 +210,50 @@ export class GameEngine {
       onResume: () => this.resumeGameplay(),
       onRestartStage: () => this.loadStage(this.currentStageId),
       onToggleWorldMap: () => this.toggleWorldMap(),
+      onToggleCourseBuilder: () => this.toggleCourseBuilder(),
+      onBuilderSelectSlot: (slot: BuilderSlot) => this.raceBuilder.selectSlot(slot),
+      onBuilderTestRun: () => this.startBuilderTestRun(),
+      onBuilderOpenSaveModal: () => this.openBuilderSaveModal(),
+      onBuilderSaveCourse: (name, mode, launchTestAfter) => {
+        const saved = this.raceBuilder.updateCourseMetaAndSave(name, mode);
+        this.showToast(`Saved "${saved.name}"!`, 2.2);
+        if (launchTestAfter && this.raceBuilder.canTestRun()) {
+          this.startRaceCourse(saved, true);
+        } else {
+          this.input.clearTransient();
+          this.input.setPointerLockEnabled(true);
+          this.ui.setScreen('playing');
+        }
+      },
+      onBuilderCancelSaveModal: () => {
+        this.input.clearTransient();
+        this.input.setPointerLockEnabled(true);
+        this.ui.setScreen('playing');
+      },
+      onRaceRestart: () => {
+        if (this.raceController.isActive()) {
+          this.raceController.restartRace(this.player, this.cameraRig);
+          this.resumeGameplay();
+        }
+      },
+      onRaceToggleGhost: () => {
+        const on = this.raceController.toggleGhostEnabled();
+        this.showToast(on ? 'PB Ghost Enabled' : 'PB Ghost Hidden', 1.6);
+      },
+      onRaceEditCourse: () => {
+        const active = this.raceController.activeCourse;
+        const wasTest = this.raceController.isTestRun;
+        this.raceController.stopRace();
+        this.ui.setRaceActiveMode(false);
+        if (wasTest) {
+          this.enterCourseBuilder({ resumeLastPose: true });
+        } else if (active) {
+          this.enterCourseBuilder({ courseToEdit: active });
+        } else {
+          this.enterCourseBuilder({});
+        }
+      },
+      onRaceExitToOpenWorld: () => this.exitRaceToOpenWorld(),
       onReturnToTitle: () => this.enterTitleScreen(),
       onQuitToDesktop: () => this.save.quitToDesktop(),
       onSettingsChanged: (partial) => this.applySettings(partial),
@@ -210,6 +327,11 @@ export class GameEngine {
 
   private clearActiveStage(): void {
     this.worldMap.close();
+    this.raceController.stopRace();
+    this.raceBuilder.exit();
+    this.wingsuit.exit();
+    this.ui.setRaceActiveMode(false);
+    this.audio.setWingsuitWind(0);
     if (this.activeLevel) {
       this.renderer.scene.remove(this.activeLevel.group);
       this.activeLevel = null;
@@ -266,7 +388,7 @@ export class GameEngine {
     this.retries = 0;
     this.slowMoTimer = 0;
     this.ui.setOpenWorldMode(true);
-    this.showToast('Sky Archipelago — Hold Space to Glide · [E] Grapple · [M] World Map', 3.6);
+    this.showToast('Sky Archipelago — [Space] Glide · [F] Wingsuit · [B] Course Builder · [M] Map', 3.8);
 
     this.input.clearTransient();
     this.input.setPointerLockEnabled(true);
@@ -274,22 +396,134 @@ export class GameEngine {
     this.input.requestPointerLock();
   }
 
-  private toggleWorldMap(): void {
+  private toggleWorldMap(initialTab?: 'beacons' | 'courses'): void {
     if (!this.openWorld) return;
     if (this.worldMap.isVisible()) {
       this.worldMap.close();
       this.resumeGameplay();
     } else {
+      this.audio.setWingsuitWind(0);
       this.input.setPointerLockEnabled(false);
       this.input.releasePointerLock();
       if (this.ui.getScreen() !== 'playing') {
         this.ui.setScreen('playing');
       }
-      this.worldMap.open(
-        this.ui.getRoot(),
-        this.openWorld.getMapSnapshot(this.player, this.cameraRig.yaw),
-      );
+      const snap = this.openWorld.getMapSnapshot(this.player, this.cameraRig.yaw);
+      snap.courses = this.courseStorage.getAllCourses();
+      this.worldMap.open(this.ui.getRoot(), snap, initialTab);
     }
+  }
+
+  private enterCourseBuilder(opts: {
+    courseToEdit?: RaceCourse | null;
+    createNew?: boolean;
+    resumeLastPose?: boolean;
+    keepUnlocked?: boolean;
+  }): void {
+    if (!this.openWorld) return;
+    this.worldMap.close();
+    this.raceController.stopRace();
+    this.wingsuit.exit();
+    this.ui.setRaceActiveMode(false);
+    this.audio.setWingsuitWind(0);
+
+    this.raceBuilder.enter({
+      playerPos: new THREE.Vector3(this.player.state.x, this.player.state.y, this.player.state.z),
+      cameraYaw: this.cameraRig.yaw,
+      courseToEdit: opts.courseToEdit,
+      createNew: opts.createNew,
+      resumeLastPose: opts.resumeLastPose,
+    });
+    this.playerMesh.root.visible = false;
+    this.playerMesh.worldGroup.visible = false;
+    this.showToast('Course Builder — Click Viewport for Free-Fly · [1-4] Pieces · [T] Test · [K] Save', 3.4);
+    this.input.clearTransient();
+    this.input.setPointerLockEnabled(true);
+    if (this.ui.getScreen() !== 'playing') {
+      this.ui.setScreen('playing');
+    }
+    if (!opts.keepUnlocked) {
+      this.input.requestPointerLock();
+    }
+  }
+
+  private exitCourseBuilder(): void {
+    this.raceBuilder.exit();
+    this.playerMesh.root.visible = true;
+    this.playerMesh.worldGroup.visible = true;
+    this.cameraRig.reset(
+      this.player.state.x,
+      this.player.state.y,
+      this.player.state.z,
+      this.raceBuilder.camYaw,
+    );
+    this.showToast('Returned to Sky Archipelago', 1.8);
+  }
+
+  private toggleCourseBuilder(): void {
+    if (!this.openWorld) return;
+    if (this.raceBuilder.active) {
+      this.exitCourseBuilder();
+      this.resumeGameplay();
+    } else if (this.raceController.isActive()) {
+      const wasTest = this.raceController.isTestRun;
+      const active = this.raceController.activeCourse;
+      this.raceController.stopRace();
+      this.ui.setRaceActiveMode(false);
+      if (wasTest) {
+        this.enterCourseBuilder({ resumeLastPose: true });
+      } else if (active) {
+        this.enterCourseBuilder({ courseToEdit: active });
+      } else {
+        this.enterCourseBuilder({});
+      }
+    } else {
+      this.enterCourseBuilder({});
+    }
+  }
+
+  private startBuilderTestRun(): void {
+    if (!this.raceBuilder.canTestRun()) {
+      this.showToast('Place at least 1 Checkpoint Ring before testing!', 2.2);
+      return;
+    }
+    const draft = this.raceBuilder.getDraftCourse();
+    this.startRaceCourse(draft, true);
+  }
+
+  private openBuilderSaveModal(): void {
+    if (!this.raceBuilder.active) return;
+    const hud = this.raceBuilder.getHudState();
+    this.input.setPointerLockEnabled(false);
+    this.input.releasePointerLock();
+    this.ui.showCourseSaveModal({
+      name: hud.courseName,
+      mode: hud.courseMode,
+      ringCount: hud.ringCount,
+    });
+  }
+
+  private startRaceCourse(course: RaceCourse, isTestRun: boolean): void {
+    if (!this.openWorld) return;
+    this.worldMap.close();
+    this.raceBuilder.exit();
+    this.playerMesh.root.visible = true;
+    this.playerMesh.worldGroup.visible = true;
+    this.raceController.startRace(course, this.player, this.cameraRig, { isTestRun });
+    this.ui.setRaceActiveMode(true);
+    this.showToast(`Course: ${course.name} — Get Ready!`, 2.2);
+    this.resumeGameplay();
+  }
+
+  private exitRaceToOpenWorld(): void {
+    this.raceController.stopRace();
+    this.wingsuit.exit();
+    this.ui.setRaceActiveMode(false);
+    this.audio.setWingsuitWind(0);
+    this.playerMesh.root.visible = true;
+    this.playerMesh.worldGroup.visible = true;
+    this.showToast('Returned to Sky Archipelago', 1.8);
+    this.resumeGameplay();
   }
 
   public loadStage(stageId: StageId): void {
@@ -357,6 +591,7 @@ export class GameEngine {
 
   private pauseGameplay(): void {
     if (this.ui.getScreen() !== 'playing') return;
+    this.audio.setWingsuitWind(0);
     this.input.setPointerLockEnabled(false);
     this.input.releasePointerLock();
     this.ui.setScreen('paused');
@@ -366,7 +601,9 @@ export class GameEngine {
     if (!this.activeLevel) return;
     this.input.clearTransient();
     this.input.setPointerLockEnabled(true);
-    this.ui.setScreen('playing');
+    if (this.ui.getScreen() !== 'playing') {
+      this.ui.setScreen('playing');
+    }
     this.input.requestPointerLock();
   }
 
@@ -396,6 +633,39 @@ export class GameEngine {
     }
 
     if (screen === 'paused') {
+      if (input.pausePressed) {
+        this.resumeGameplay();
+      } else if (this.openWorld && input.mapPressed) {
+        this.toggleWorldMap();
+      } else if (this.openWorld && input.builderPressed) {
+        this.toggleCourseBuilder();
+      }
+      this.renderer.render();
+      return;
+    }
+
+    // Quick hotkeys on Race Finish summary (R = Race Ghost Again, B = Edit Course)
+    if (screen === 'race-finish') {
+      if (input.respawnPressed && this.raceController.isActive()) {
+        this.raceController.restartRace(this.player, this.cameraRig);
+        this.resumeGameplay();
+        return;
+      }
+      if (input.builderPressed && this.openWorld) {
+        const wasTest = this.raceController.isTestRun;
+        const active = this.raceController.activeCourse;
+        this.raceController.stopRace();
+        this.ui.setRaceActiveMode(false);
+        this.enterCourseBuilder(wasTest ? { resumeLastPose: true } : { courseToEdit: active });
+        return;
+      }
+      this.elapsed += rawDt * 0.4;
+      this.particles.update(rawDt * 0.4);
+      this.renderer.render();
+      return;
+    }
+
+    if (screen === 'course-save') {
       if (input.pausePressed) {
         this.resumeGameplay();
       }
@@ -445,13 +715,288 @@ export class GameEngine {
       this.bannerTimer = Math.max(0, this.bannerTimer - rawDt);
     }
 
-    // --- Open World ("Sky Archipelago") Update Path ---
+    // --- Open World ("Sky Archipelago") Update Path (Explore + Builder + Wingsuit Race) ---
     if (this.openWorld) {
+      // B key toggles Course Builder or snaps right back from Test Run to Editor Camera!
+      if (input.builderPressed) {
+        this.toggleCourseBuilder();
+        this.renderer.render();
+        return;
+      }
+
+      // PATH A: Free-Fly Course Builder Mode
+      if (this.raceBuilder.active) {
+        const bRes = this.raceBuilder.step(input, this.renderer.camera, this.elapsed, dt);
+        if (bRes.toastMessage) this.showToast(bRes.toastMessage, 2.0);
+        if (bRes.openSaveModalRequested) {
+          this.openBuilderSaveModal();
+          this.renderer.render();
+          return;
+        }
+        if (bRes.testRunRequested) {
+          this.startBuilderTestRun();
+          this.renderer.render();
+          return;
+        }
+
+        this.renderer.setDynamicFovOffset(0);
+        this.particles.update(dt);
+        this.env.update(this.elapsed, this.raceBuilder.camPos.x, this.raceBuilder.camPos.y, this.raceBuilder.camPos.z);
+
+        this.ui.updateHud({
+          stageId: 1,
+          stageName: 'Course Builder',
+          runTime: this.runTime,
+          shardsCollected: 0,
+          totalShards: 0,
+          dashCooldownProgress: 1,
+          canDoubleJump: true,
+          sliding: false,
+          wallRunning: false,
+          checkpointIndex: 0,
+          checkpointBannerTimer: this.bannerTimer,
+          checkpointBannerText: this.bannerText,
+          fps: this.fpsSmoothed,
+          pointerLocked: this.input.isPointerLocked(),
+          boss: { active: false, name: '', hp: 0, maxHp: 3, defeated: false, hint: '' },
+          endless: { active: false, distance: 0, bestDistance: 0, combo: 0, comboTimer: 0 },
+          builder: this.raceBuilder.getHudState(),
+        });
+        this.renderer.render();
+        return;
+      }
+
+      // PATH B: Active Wingsuit / Hybrid Checkpoint Race Mode
+      if (this.raceController.isActive()) {
+        this.cameraRig.applyLook(input.lookDeltaX, input.lookDeltaY);
+        const nearbyColliders = this.openWorld.getNearbyColliders(
+          this.player.state.x,
+          this.player.state.z,
+          36,
+        );
+        const raceStep = this.raceController.step(
+          input,
+          this.player,
+          this.cameraRig,
+          this.renderer.camera,
+          nearbyColliders,
+          this.openWorld.world.traversal.thermals,
+          this.elapsed,
+          dt,
+        );
+        if (raceStep.toastMessage) this.showToast(raceStep.toastMessage, 1.9);
+
+        this.playerMesh.update({
+          x: this.player.state.x,
+          y: this.player.state.y,
+          z: this.player.state.z,
+          vx: this.player.state.vx,
+          vy: this.player.state.vy,
+          vz: this.player.state.vz,
+          grounded: this.player.state.grounded,
+          dashing: this.player.isDashing() || raceStep.wingsuitOut.dashTriggered,
+          sliding: this.player.isSliding(),
+          wallRunning: this.player.isWallRunning(),
+          wallRunSide: this.player.wallRunSide,
+          gliding: this.wingsuit.active,
+          wingsuitRoll: this.wingsuit.active ? this.wingsuit.bankRoll : undefined,
+          wingsuitPitch: this.wingsuit.active ? this.wingsuit.pitch : undefined,
+          grappleTarget: null,
+          shadowHit: this.player.shadowHit,
+          elapsed: this.elapsed,
+          dt,
+        });
+
+        this.cameraRig.updateGameplay(
+          this.renderer.camera,
+          this.player.state.x,
+          this.player.state.y,
+          this.player.state.z,
+          nearbyColliders,
+          dt,
+          {
+            sliding: this.player.isSliding(),
+            wallRunSide: this.player.wallRunSide,
+            customRoll: this.wingsuit.active ? raceStep.wingsuitOut.cameraRollRad : undefined,
+          },
+        );
+
+        this.renderer.setDynamicFovOffset(raceStep.wingsuitOut.fovKickDeg);
+        this.particles.update(dt);
+        this.env.update(this.elapsed, this.player.state.x, this.player.state.y, this.player.state.z);
+
+        if (raceStep.finishedSummary) {
+          this.input.setPointerLockEnabled(false);
+          this.input.releasePointerLock();
+          this.ui.showRaceFinish(raceStep.finishedSummary);
+          this.renderer.render();
+          return;
+        }
+
+        this.ui.updateHud({
+          stageId: 1,
+          stageName: this.raceController.activeCourse?.name ?? 'Sky Course',
+          runTime: this.raceController.raceTimeSec,
+          shardsCollected: this.raceController.nextRingIndex,
+          totalShards: this.raceController.activeCourse?.rings.length ?? 0,
+          dashCooldownProgress: this.player.getDashCooldownProgress(),
+          canDoubleJump: this.player.canDoubleJump,
+          sliding: this.player.isSliding(),
+          wallRunning: this.player.isWallRunning(),
+          checkpointIndex: this.raceController.nextRingIndex,
+          checkpointBannerTimer: this.bannerTimer,
+          checkpointBannerText: this.bannerText,
+          fps: this.fpsSmoothed,
+          pointerLocked: this.input.isPointerLocked(),
+          boss: { active: false, name: '', hp: 0, maxHp: 3, defeated: false, hint: '' },
+          endless: { active: false, distance: 0, bestDistance: 0, combo: 0, comboTimer: 0 },
+          race: this.raceController.getHudState(this.renderer.camera),
+        });
+        this.renderer.render();
+        return;
+      }
+
+      // PATH C: Seamless Open World Exploration (with toggleable Wingsuit Flight via [F] while airborne!)
       if (input.respawnPressed) {
+        this.wingsuit.exit();
+        this.audio.setWingsuitWind(0);
         this.openWorld.triggerCloudDeckRespawn(this.player, this.playerMesh, (m, d) => this.showToast(m, d));
       }
       this.cameraRig.applyLook(input.lookDeltaX, input.lookDeltaY);
 
+      // Toggle momentum Wingsuit Flight anytime while airborne in Open World with [F]
+      if (!this.player.state.grounded && input.toggleOptionPressed) {
+        if (this.wingsuit.active) {
+          this.wingsuit.exit();
+          this.audio.setWingsuitWind(0);
+          this.showToast('Wingsuit Disengaged', 1.2);
+        } else {
+          this.wingsuit.enter(this.player, this.cameraRig.yaw);
+          this.audio.playGliderOpen();
+          this.showToast('Wingsuit Flight Engaged — W Dive · S Swoop · A/D Bank', 2.0);
+        }
+      }
+
+      if (this.wingsuit.active) {
+        const nearbyColliders = this.openWorld.getNearbyColliders(
+          this.player.state.x,
+          this.player.state.z,
+          36,
+        );
+        for (const th of this.openWorld.world.traversal.thermals) {
+          const d = Math.hypot(this.player.state.x - th.x, this.player.state.z - th.z);
+          if (d <= th.radius + 1.4 && this.player.state.y >= th.baseY - 2 && this.player.state.y <= th.topY + 3) {
+            this.wingsuit.applyThermalLift(th.liftStrength * 0.9, dt);
+          }
+        }
+        const wsOut = this.wingsuit.step(
+          this.player,
+          input,
+          this.cameraRig.yaw,
+          this.cameraRig.pitch,
+          dt,
+        );
+        if (wsOut.dashTriggered) {
+          this.audio.playAirDash();
+          this.particles.spawnBurst(this.player.state.x, this.player.state.y + 1, this.player.state.z, 0x62f2ff, 16, 8, 0.35, 1.0, 2);
+        }
+        this.player.state.grounded = false;
+        resolvePlayerCollisions(this.player.state, nearbyColliders, dt);
+        this.player.shadowHit = raycastDown(
+          this.player.state.x,
+          this.player.state.y + 0.5,
+          this.player.state.z,
+          70,
+          nearbyColliders,
+        );
+        if (this.player.state.grounded) {
+          this.wingsuit.exit();
+          this.audio.setWingsuitWind(0);
+        } else if (this.player.state.y < -28) {
+          this.wingsuit.exit();
+          this.audio.setWingsuitWind(0);
+          this.openWorld.triggerCloudDeckRespawn(this.player, this.playerMesh, (m, d) => this.showToast(m, d));
+        } else {
+          this.audio.setWingsuitWind(wsOut.windIntensity);
+        }
+
+        this.playerMesh.update({
+          x: this.player.state.x,
+          y: this.player.state.y,
+          z: this.player.state.z,
+          vx: this.player.state.vx,
+          vy: this.player.state.vy,
+          vz: this.player.state.vz,
+          grounded: this.player.state.grounded,
+          dashing: wsOut.dashTriggered,
+          sliding: false,
+          wallRunning: false,
+          wallRunSide: 0,
+          gliding: true,
+          wingsuitRoll: this.wingsuit.bankRoll,
+          wingsuitPitch: this.wingsuit.pitch,
+          grappleTarget: null,
+          shadowHit: this.player.shadowHit,
+          elapsed: this.elapsed,
+          dt,
+        });
+        this.cameraRig.updateGameplay(
+          this.renderer.camera,
+          this.player.state.x,
+          this.player.state.y,
+          this.player.state.z,
+          nearbyColliders,
+          dt,
+          { customRoll: wsOut.cameraRollRad },
+        );
+        this.renderer.setDynamicFovOffset(wsOut.fovKickDeg);
+        this.particles.update(dt);
+        this.env.update(this.elapsed, this.player.state.x, this.player.state.y, this.player.state.z);
+
+        const owHud = this.openWorld.getMapSnapshot(this.player, this.cameraRig.yaw);
+        this.ui.updateHud({
+          stageId: 1,
+          stageName: this.openWorld.getCurrentRegionName(this.player.state.x, this.player.state.z),
+          runTime: this.runTime,
+          shardsCollected: owHud.shardsCollected,
+          totalShards: owHud.totalShards,
+          dashCooldownProgress: this.player.getDashCooldownProgress(),
+          canDoubleJump: this.player.canDoubleJump,
+          sliding: false,
+          wallRunning: false,
+          checkpointIndex: 0,
+          checkpointBannerTimer: this.bannerTimer,
+          checkpointBannerText: this.bannerText,
+          fps: this.fpsSmoothed,
+          pointerLocked: this.input.isPointerLocked(),
+          boss: { active: false, name: '', hp: 0, maxHp: 3, defeated: false, hint: '' },
+          endless: { active: false, distance: 0, bestDistance: 0, combo: 0, comboTimer: 0 },
+          openWorld: {
+            active: true,
+            regionName: this.openWorld.getCurrentRegionName(this.player.state.x, this.player.state.z),
+            relicsCollected: owHud.relics.filter((r) => r.collected).length,
+            totalRelics: owHud.relics.length,
+            beaconsUnlocked: owHud.beacons.filter((b) => b.unlocked).length,
+            totalBeacons: owHud.beacons.length,
+            gliding: true,
+            wingsuitActive: true,
+            wingsuitSpeedKmh: wsOut.airspeedKmh,
+            inThermal: false,
+            onLaunchRail: false,
+            challengeActive: false,
+            challengeName: '',
+            challengeProgress: '',
+            challengeTimeLeft: 0,
+            grappleTarget: null,
+            playerYaw: this.cameraRig.yaw,
+            compassMarkers: [],
+          },
+        });
+        this.renderer.render();
+        return;
+      }
+
+      this.audio.setWingsuitWind(0);
       const owStep = this.openWorld.update(
         this.player,
         this.playerMesh,

@@ -15,6 +15,7 @@ public sealed class MainForm : Form
 
     private readonly WebView2 _webView;
     private readonly string _saveFilePath;
+    private readonly string _coursesDir;
 
     private bool _isFullscreen;
     private FormBorderStyle _savedBorderStyle = FormBorderStyle.Sizable;
@@ -36,6 +37,8 @@ public sealed class MainForm : Form
         );
         Directory.CreateDirectory(appDataDir);
         _saveFilePath = Path.Combine(appDataDir, "save.json");
+        _coursesDir = Path.Combine(appDataDir, "courses");
+        Directory.CreateDirectory(_coursesDir);
 
         _webView = new WebView2
         {
@@ -225,6 +228,33 @@ public sealed class MainForm : Form
                         HandleWriteSave(dataProp.GetRawText());
                     }
                     break;
+
+                case "listCourses":
+                    HandleListCourses();
+                    break;
+
+                case "saveCourse":
+                    if (doc.RootElement.TryGetProperty("id", out var saveIdProp) &&
+                        doc.RootElement.TryGetProperty("data", out var courseDataProp))
+                    {
+                        var id = saveIdProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(id))
+                        {
+                            HandleSaveCourse(id, courseDataProp.GetRawText());
+                        }
+                    }
+                    break;
+
+                case "deleteCourse":
+                    if (doc.RootElement.TryGetProperty("id", out var delIdProp))
+                    {
+                        var id = delIdProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(id))
+                        {
+                            HandleDeleteCourse(id);
+                        }
+                    }
+                    break;
             }
         }
         catch
@@ -261,7 +291,6 @@ public sealed class MainForm : Form
                 Directory.CreateDirectory(dir);
             }
 
-            // Format cleanly and write atomically via temp file + replace
             using var parsed = JsonDocument.Parse(rawJson);
             var formatted = JsonSerializer.Serialize(
                 parsed.RootElement,
@@ -270,6 +299,89 @@ public sealed class MainForm : Form
             var tmpPath = _saveFilePath + ".tmp";
             File.WriteAllText(tmpPath, formatted);
             File.Move(tmpPath, _saveFilePath, overwrite: true);
+        }
+        catch
+        {
+            // Non-fatal I/O error
+        }
+    }
+
+    private static string SanitizeCourseId(string id)
+    {
+        var chars = id.ToCharArray();
+        for (int i = 0; i < chars.Length; i++)
+        {
+            var c = chars[i];
+            if (!(char.IsLetterOrDigit(c) || c == '_' || c == '-'))
+            {
+                chars[i] = '_';
+            }
+        }
+        var clean = new string(chars).Trim('_');
+        return string.IsNullOrWhiteSpace(clean) ? "course" : clean.Substring(0, Math.Min(clean.Length, 64));
+    }
+
+    private void HandleListCourses()
+    {
+        if (_webView.CoreWebView2 is null) return;
+        try
+        {
+            Directory.CreateDirectory(_coursesDir);
+            var items = new System.Collections.Generic.List<string>();
+            foreach (var file in Directory.GetFiles(_coursesDir, "*.json"))
+            {
+                try
+                {
+                    var raw = File.ReadAllText(file);
+                    using var parsed = JsonDocument.Parse(raw);
+                    items.Add(parsed.RootElement.GetRawText());
+                }
+                catch
+                {
+                    // Skip corrupted individual course file
+                }
+            }
+            var payload = $"{{\"type\":\"coursesLoaded\",\"courses\":[{string.Join(",", items)}]}}";
+            BeginInvoke(new Action(() => _webView.CoreWebView2?.PostWebMessageAsJson(payload)));
+        }
+        catch
+        {
+            // Non-fatal I/O error
+        }
+    }
+
+    private void HandleSaveCourse(string id, string rawJson)
+    {
+        try
+        {
+            Directory.CreateDirectory(_coursesDir);
+            var safeId = SanitizeCourseId(id);
+            var path = Path.Combine(_coursesDir, safeId + ".json");
+            using var parsed = JsonDocument.Parse(rawJson);
+            var formatted = JsonSerializer.Serialize(
+                parsed.RootElement,
+                new JsonSerializerOptions { WriteIndented = false }
+            );
+            var tmpPath = path + ".tmp";
+            File.WriteAllText(tmpPath, formatted);
+            File.Move(tmpPath, path, overwrite: true);
+        }
+        catch
+        {
+            // Non-fatal I/O error
+        }
+    }
+
+    private void HandleDeleteCourse(string id)
+    {
+        try
+        {
+            var safeId = SanitizeCourseId(id);
+            var path = Path.Combine(_coursesDir, safeId + ".json");
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
         }
         catch
         {

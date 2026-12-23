@@ -1,3 +1,8 @@
+import type { BuilderHudState } from './racebuilder/RaceBuilderManager';
+import type { RaceFinishSummary, RaceHudState } from './racebuilder/RaceController';
+
+export type { BuilderHudState, RaceFinishSummary, RaceHudState };
+
 export type GraphicsPreset = 'low' | 'medium' | 'high';
 
 export type StageId = 1 | 2 | 3 | 4;
@@ -11,7 +16,9 @@ export type GameScreen =
   | 'paused'
   | 'settings'
   | 'stage-clear'
-  | 'endless-over';
+  | 'endless-over'
+  | 'race-finish'
+  | 'course-save';
 
 export interface GameSettings {
   fullscreen: boolean;
@@ -98,6 +105,8 @@ export interface OpenWorldHudState {
   beaconsUnlocked: number;
   totalBeacons: number;
   gliding: boolean;
+  wingsuitActive?: boolean;
+  wingsuitSpeedKmh?: number;
   inThermal: boolean;
   onLaunchRail: boolean;
   challengeActive: boolean;
@@ -133,6 +142,8 @@ export interface HudSnapshot {
     comboTimer: number;
   };
   openWorld?: OpenWorldHudState;
+  race?: RaceHudState;
+  builder?: BuilderHudState;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {

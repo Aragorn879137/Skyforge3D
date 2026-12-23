@@ -12,6 +12,22 @@ export interface InputSnapshot {
   mapPressed?: boolean;
   respawnPressed: boolean;
   pausePressed: boolean;
+  // Race Builder & Free-Fly Editor inputs
+  builderPressed?: boolean;
+  testRunPressed?: boolean;
+  alignAllPressed?: boolean;
+  undoPressed?: boolean;
+  toggleOptionPressed?: boolean; // F (ring kind / mid-air start / wingsuit toggle)
+  cycleSizePressed?: boolean; // V (ring size)
+  saveCoursePressed?: boolean; // K (course info / save modal)
+  slotPressed?: number; // 1..4 or 0
+  leftClickPressed?: boolean;
+  rightClickPressed?: boolean;
+  wheelDelta?: number;
+  yawLeftHeld?: boolean; // Q
+  yawRightHeld?: boolean; // E
+  descendHeld?: boolean; // Shift
+  fastFlyHeld?: boolean; // Ctrl
 }
 
 export class InputManager {
@@ -24,6 +40,19 @@ export class InputManager {
   private mapQueued = false;
   private respawnQueued = false;
   private pauseQueued = false;
+
+  // Builder & editor queued transient events
+  private builderQueued = false;
+  private testRunQueued = false;
+  private alignAllQueued = false;
+  private undoQueued = false;
+  private toggleOptionQueued = false;
+  private cycleSizeQueued = false;
+  private saveCourseQueued = false;
+  private slotQueued = 0;
+  private leftClickQueued = false;
+  private rightClickQueued = false;
+  private wheelDeltaAccum = 0;
 
   private mouseDeltaX = 0;
   private mouseDeltaY = 0;
@@ -106,12 +135,30 @@ export class InputManager {
     this.mapQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
+    this.builderQueued = false;
+    this.testRunQueued = false;
+    this.alignAllQueued = false;
+    this.undoQueued = false;
+    this.toggleOptionQueued = false;
+    this.cycleSizeQueued = false;
+    this.saveCourseQueued = false;
+    this.slotQueued = 0;
+    this.leftClickQueued = false;
+    this.rightClickQueued = false;
+    this.wheelDeltaAccum = 0;
     this.mouseDeltaX = 0;
     this.mouseDeltaY = 0;
   }
 
+  private isTypingInField(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
   private bindEvents(): void {
     window.addEventListener('keydown', (e) => {
+      if (this.isTypingInField(e.target)) return;
       this.onUserGestureCb?.();
       if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
@@ -126,6 +173,19 @@ export class InputManager {
         if (e.code === 'KeyM' || e.code === 'Tab') this.mapQueued = true;
         if (e.code === 'KeyR') this.respawnQueued = true;
         if (e.code === 'Escape') this.pauseQueued = true;
+
+        // Race Builder hotkeys
+        if (e.code === 'KeyB') this.builderQueued = true;
+        if (e.code === 'KeyT') this.testRunQueued = true;
+        if (e.code === 'KeyG') this.alignAllQueued = true;
+        if (e.code === 'KeyZ') this.undoQueued = true;
+        if (e.code === 'KeyF') this.toggleOptionQueued = true;
+        if (e.code === 'KeyV') this.cycleSizeQueued = true;
+        if (e.code === 'KeyK') this.saveCourseQueued = true;
+        if (e.code === 'Digit1') this.slotQueued = 1;
+        if (e.code === 'Digit2') this.slotQueued = 2;
+        if (e.code === 'Digit3') this.slotQueued = 3;
+        if (e.code === 'Digit4') this.slotQueued = 4;
       }
       this.keys.add(e.code);
     });
@@ -141,8 +201,12 @@ export class InputManager {
 
     this.canvas.addEventListener('mousedown', (e) => {
       this.onUserGestureCb?.();
+      const wasLocked = this.pointerLocked;
       if (this.pointerLockEnabled && !this.pointerLocked) {
         this.requestPointerLock();
+      }
+      if (e.button === 0 && wasLocked) {
+        this.leftClickQueued = true;
       }
       if (e.button === 1 && this.pointerLockEnabled) {
         e.preventDefault();
@@ -150,8 +214,22 @@ export class InputManager {
       }
       if (e.button === 2 && this.pointerLockEnabled) {
         this.dashQueued = true;
+        if (wasLocked) {
+          this.rightClickQueued = true;
+        }
       }
     });
+
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.pointerLockEnabled) {
+          e.preventDefault();
+          this.wheelDeltaAccum += Math.sign(e.deltaY);
+        }
+      },
+      { passive: false },
+    );
 
     this.canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -203,6 +281,18 @@ export class InputManager {
     let respawnPressed = this.respawnQueued;
     let pausePressed = this.pauseQueued;
 
+    const builderPressed = this.builderQueued;
+    const testRunPressed = this.testRunQueued;
+    const alignAllPressed = this.alignAllQueued;
+    const undoPressed = this.undoQueued;
+    const toggleOptionPressed = this.toggleOptionQueued;
+    const cycleSizePressed = this.cycleSizeQueued;
+    const saveCoursePressed = this.saveCourseQueued;
+    const slotPressed = this.slotQueued;
+    const leftClickPressed = this.leftClickQueued;
+    const rightClickPressed = this.rightClickQueued;
+    const wheelDelta = this.wheelDeltaAccum;
+
     this.jumpQueued = false;
     this.dashQueued = false;
     this.slideQueued = false;
@@ -210,6 +300,17 @@ export class InputManager {
     this.mapQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
+    this.builderQueued = false;
+    this.testRunQueued = false;
+    this.alignAllQueued = false;
+    this.undoQueued = false;
+    this.toggleOptionQueued = false;
+    this.cycleSizeQueued = false;
+    this.saveCourseQueued = false;
+    this.slotQueued = 0;
+    this.leftClickQueued = false;
+    this.rightClickQueued = false;
+    this.wheelDeltaAccum = 0;
 
     // Poll HTML5 Gamepad API
     const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -234,7 +335,7 @@ export class InputManager {
       const btn = (idx: number): boolean => Boolean(gp.buttons[idx]?.pressed);
       const gpJump = btn(0); // A / Cross
       const gpDash = btn(1) || btn(5) || btn(7); // B / RB / RT
-      const gpSlide = btn(2) || btn(4) || btn(6); // X / LB / LT (also triggers Grapple when airborne!)
+      const gpSlide = btn(2) || btn(4) || btn(6); // X / LB / LT
       const gpRespawn = btn(3); // Y / Triangle
       const gpMap = btn(8); // View / Back / Select
       const gpPause = btn(9); // Start / Options
@@ -280,6 +381,21 @@ export class InputManager {
       mapPressed,
       respawnPressed,
       pausePressed,
+      builderPressed,
+      testRunPressed,
+      alignAllPressed,
+      undoPressed,
+      toggleOptionPressed,
+      cycleSizePressed,
+      saveCoursePressed,
+      slotPressed,
+      leftClickPressed,
+      rightClickPressed,
+      wheelDelta,
+      yawLeftHeld: this.keys.has('KeyQ'),
+      yawRightHeld: this.keys.has('KeyE'),
+      descendHeld: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      fastFlyHeld: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     };
   }
 }

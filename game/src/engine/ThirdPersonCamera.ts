@@ -41,7 +41,7 @@ export class ThirdPersonCamera {
     targetZ: number,
     platforms: PlatformCollider[],
     dt: number,
-    opts?: { sliding?: boolean; wallRunSide?: -1 | 0 | 1 },
+    opts?: { sliding?: boolean; wallRunSide?: -1 | 0 | 1; customRoll?: number },
   ): void {
     const focusHeight = opts?.sliding ? 1.05 : 1.65;
     const desiredFocusX = targetX;
@@ -104,8 +104,11 @@ export class ThirdPersonCamera {
       if (this.shakeTime === 0) this.shakeIntensity = 0;
     }
 
-    // Subtle Dutch roll tilt during wall running
-    const targetRoll = (opts?.wallRunSide ?? 0) * -0.14;
+    // Subtle Dutch roll tilt during wall running or banked wingsuit flight
+    const targetRoll =
+      opts?.customRoll !== undefined && Math.abs(opts.customRoll) > 0.001
+        ? opts.customRoll
+        : (opts?.wallRunSide ?? 0) * -0.14;
     this.currentRoll += (targetRoll - this.currentRoll) * (1 - Math.exp(-10 * dt));
 
     camera.position.copy(this.camPos);

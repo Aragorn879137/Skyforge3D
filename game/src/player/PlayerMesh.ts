@@ -312,6 +312,8 @@ export class PlayerMesh {
     wallRunning?: boolean;
     wallRunSide?: -1 | 0 | 1;
     gliding?: boolean;
+    wingsuitRoll?: number;
+    wingsuitPitch?: number;
     grappleTarget?: { x: number; y: number; z: number } | null;
     shadowHit: RaycastHit | null;
     elapsed: number;
@@ -330,6 +332,8 @@ export class PlayerMesh {
       wallRunning = false,
       wallRunSide = 0,
       gliding = false,
+      wingsuitRoll,
+      wingsuitPitch,
       grappleTarget = null,
       shadowHit,
       elapsed,
@@ -360,11 +364,11 @@ export class PlayerMesh {
     this.scaleZ += (1 - this.scaleZ) * spring;
     this.rig.scale.set(this.scaleX, this.scaleY, this.scaleZ);
 
-    // Dynamic run tilt, slide recline, glider pitch, wall-run banking, & double-jump flip
+    // Dynamic run tilt, slide recline, wingsuit dive/swoop pitch, banking roll (+/-38 deg), & flip
     const targetForwardTilt = sliding
       ? -0.68
       : gliding
-        ? 0.42
+        ? 0.52 + (wingsuitPitch !== undefined ? -wingsuitPitch * 0.65 : 0)
         : dashing
           ? 0.55
           : wallRunning
@@ -372,7 +376,13 @@ export class PlayerMesh {
             : Math.min(0.24, hSpeed * 0.02);
     this.tiltForward += (targetForwardTilt - this.tiltForward) * (1 - Math.exp(-14 * dt));
 
-    const targetRigRoll = wallRunning ? wallRunSide * -0.58 : gliding ? this.tiltSide * 0.7 : 0;
+    const targetRigRoll = wallRunning
+      ? wallRunSide * -0.58
+      : gliding
+        ? wingsuitRoll !== undefined
+          ? wingsuitRoll
+          : this.tiltSide * 0.7
+        : 0;
     this.rig.rotation.z += (targetRigRoll - this.rig.rotation.z) * (1 - Math.exp(-14 * dt));
 
     if (this.flipAngle > 0.01) {
